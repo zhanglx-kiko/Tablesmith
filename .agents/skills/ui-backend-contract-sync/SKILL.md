@@ -1,6 +1,6 @@
 ---
 name: ui-backend-contract-sync
-description: 保证前端、后端、API、类型、文档、测试、权限、mock、OpenAPI/generated client 同步修改，并扫描旧字段/旧接口残留。Use when a change affects UI fields, backend DTOs, endpoints, database columns, permissions, routes, OpenAPI/types, generated clients, mocks, or docs.
+description: 核对跨层契约的生产者、消费者和验证。Use when a shared API, field, permission, route, or generated client changes across boundaries, or when investigating drift between UI and backend.
 ---
 
 # UI / Backend Contract Sync
@@ -14,7 +14,7 @@ description: 保证前端、后端、API、类型、文档、测试、权限、m
 - OpenAPI、generated client、mock、测试 fixture、文档示例需要同步。
 - 用户感觉“前后端没对齐”“安全措施改了前端接口没跟上”。
 
-## 必查同步面
+## 按变更追踪的同步面
 - 数据库字段、实体、DTO、VO、Mapper、迁移脚本、索引、默认值。
 - Controller/API 路径、HTTP 方法、请求体、响应体、错误码、分页排序、文件上传下载协议。
 - OpenAPI/Swagger、generated client、SDK、TypeScript 类型、枚举、常量。
@@ -24,21 +24,19 @@ description: 保证前端、后端、API、类型、文档、测试、权限、m
 - 部署配置、环境变量、开关项、Nginx/gateway 代理路径。
 
 ## 契约图谱
-开始修改前先列出契约图谱：
+从实际定义和调用点画出受影响的路径。例如，一个持久化并展示给用户的 API 字段可能经过以下层：
 ```text
 DB/schema → Entity/Mapper → Service → Controller/API → OpenAPI/generated client → frontend api/types → page/component → tests/docs
 ```
-每个变更点都要标记：新增、修改、删除、重命名、兼容保留。
+标明实际变更点的新增、修改、删除、重命名或兼容保留。纯展示派生值留在展示层，服务端内部字段按其用途存储和访问。只有跨边界传递的数据才进入共享契约。
 
 ## 硬规则
-1. 新字段从 DB/API 到 UI 一链到底。
-2. 删除字段必须删除所有调用、测试、文档和 mock。
-3. 重命名字段不能只新增别名；必须说明旧字段删除策略。
-4. 不允许前端继续兼容旧字段名，除非明确外部 API 灰度需要。
-5. 不允许后端为了旧页面保留无用字段。
-6. mock 只能用于开发辅助，不能掩盖真实接口缺失。
-7. 权限前后端必须同名同义，不能只做前端隐藏。
-8. 生成代码必须从源头重新生成或同步修改生成源，不得只手改 generated 文件。
+1. 变更共享契约时，同步更新真实生产者、消费者、生成源、对应测试及示例。对计算值和内部字段，确认边界处的数据暴露范围。
+2. 删除字段前核对真实调用、已发布客户端和项目承诺；退役后清理过时的调用、文档和 mock，保留仍有意义的拒绝旧输入或历史数据回归测试。
+3. 重命名或替换时，查明是否需要支持旧名称，并按下述兼容条件约束其范围。
+4. mock 只能用于开发辅助，不能掩盖真实接口缺失。
+5. 前端可见性与服务端授权语义应一致。若使用不同权限标识，核对显式映射；后端必须独立执行业务授权并验证拒绝路径。
+6. 生成代码必须从源头重新生成或同步修改生成源，不得只手改 generated 文件。
 
 ## 旧契约残留扫描
 字段删除、接口替换、权限码调整、错误码调整后，必须全仓扫描旧值：
@@ -54,15 +52,17 @@ rg -n "oldField|old_field|/old/api/path|OLD_PERMISSION|old.error.code" .
 ```
 
 ## 兼容例外
-只有以下情况允许临时兼容：
+以下实际约束可构成保留兼容的依据：
 - 外部公共 API 已有用户使用；
 - 生产多版本客户端并存；
 - 数据库 expand-contract 迁移窗口；
 - 灰度发布必须短期双读/双写。
+- 用户明确要求兼容的格式、工具或历史数据，以及项目已承诺支持的调用方。
 
-每个兼容点必须写明：原因、范围、关闭条件、删除计划和扫描标记。
+说明兼容原因、范围和验证方式。临时兼容记录退出条件和清理计划；长期支持的契约按支持期限和变更约定维护。
 
 ## 验收方式
+按实际受影响的契约选取验证项：
 - API 测试或集成测试覆盖请求/响应。
 - 前端 typecheck/build 通过。
 - 页面真实调用或代理请求验证。
@@ -75,6 +75,6 @@ rg -n "oldField|old_field|/old/api/path|OLD_PERMISSION|old.error.code" .
 2. **契约图谱**
 3. **同步修改清单**
 4. **删除的旧契约**
-5. **兼容例外及删除计划**
+5. **兼容支持范围、约定期限或临时退出条件**
 6. **验证命令**
 7. **残留扫描结果**

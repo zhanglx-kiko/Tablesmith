@@ -16,10 +16,8 @@ description: 保护密钥、配置、日志、上传文件、本地 ignored 配�
 - key 名称，例如 `DB_PASSWORD`、`MINIO_SECRET_KEY`。
 - 来源位置，例如 `.env.local`、`application-prod.yml`、CI secret 名称。
 - 是否存在，例如 `present=true/false`。
-- 长度，例如 `len=32`。
 - 类型或来源，例如 `from env`、`from ignored file`、`from secret manager`。
-- 必要时用于比对的短 hash，例如 `sha256:ab12cd34`；不要把 hash 当成公开值传播。
-- 必要时展示尾四位，例如 `****1234`；默认不展示，除非需要和用户核对。
+- 需要核对两处配置是否一致时，在授权环境内比较并报告一致性；保留原值、片段、长度和摘要在输出之外。
 
 禁止展示：
 - 完整 token、cookie、密码、私钥、连接串、Authorization header。
@@ -38,29 +36,34 @@ description: 保护密钥、配置、日志、上传文件、本地 ignored 配�
 8. 不把真实值写入 README、CHANGELOG、交接文档、测试快照、截图 OCR、日志附件、zip 包。
 
 ## 扫描建议
-基础扫描：
+先限定本轮获准检查的文件和目录。定位候选文件时只输出文件名，例如在已有的 `src` 目录内：
 ```bash
-rg -n --hidden --glob '!.git/**' --glob '!node_modules' --glob '!dist' --glob '!build' --glob '!target' --glob '!*.png' --glob '!*.jpg' --glob '!*.jpeg' --glob '!*.gif' --glob '!*.zip' --glob '!*.pdf' --glob '!*.docx' "password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|client[_-]?secret|authorization|cookie|jdbc:|redis://|mongodb://|AKIA|BEGIN .*PRIVATE KEY"
+rg -l -i 'password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|client[_-]?secret|authorization|cookie|jdbc:|redis://|mongodb://|AKIA|BEGIN .*PRIVATE KEY' -- src
 ```
 
-优先扫描当前变更和受版本控制的文本，避免把 `.git` 历史、二进制资产或构建产物当作新增泄露：
+盘点暂存、未暂存及未跟踪文件时：
 ```bash
-git grep -n -I -E "password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|client[_-]?secret|authorization|cookie|jdbc:|redis://|mongodb://|AKIA|BEGIN .*PRIVATE KEY" -- .
-git diff --cached --text -- .
-git diff --text -- .
+git diff --cached --name-only --
+git diff --name-only --
+git ls-files --others --exclude-standard
 ```
 
-Git diff 扫描：
-```bash
-git diff --cached -- .
-git diff -- .
-```
+文件名和关键词仅用于定位。扫描暂存内容时读取索引中的版本，扫描工作区时读取磁盘版本；发生删除或部分暂存时两者可以不同。对命中在本地判断是否为真实凭据或虚构夹具；原文、匹配行、完整 diff 和扫描器原始报告不得进入会话、台账或交付物。
 
-可选工具扫描，存在才运行，不强制安装；优先复用按全局 AGENTS 配置核实过的 Gitleaks 绝对路径。没有版本库扫描需求时使用 `dir`，避免把历史提交当作当前新增问题；报告写入项目 ignored 的 `target`、`.codex/tmp` 或 `output`，只展示规则、文件、行号和计数：
+使用已验证的本地 Gitleaks 时，按实际安装位置设置 `$scannerPath`，`$scanPath` 指向获准扫描的文件或目录。以下 PowerShell 示例针对 `dir` 子命令，先在内存中选择允许展示的字段：
 ```powershell
-& 'C:\Users\16147\.codex\tools\gitleaks\8.30.1\gitleaks.exe' dir . --redact=100 --no-banner --report-format json --report-path 'target\gitleaks-report.json'
-trufflehog filesystem . --no-update --only-verified
+if (-not (Test-Path -LiteralPath $scanPath -ErrorAction Stop)) { throw '扫描范围不存在' }
+$scanJson = & $scannerPath dir --no-banner --log-level error --redact=100 --exit-code 23 --report-format json --report-path - -- $scanPath 2>$null
+$scanCode = $LASTEXITCODE
+if ($scanCode -notin 0, 23) { throw "Gitleaks 扫描失败，退出码 $scanCode" }
+if ($scanCode -eq 23) {
+    try { $findings = ConvertFrom-Json -InputObject ($scanJson -join "`n") -ErrorAction Stop }
+    catch { throw 'Gitleaks 报告解析失败' }
+    $findings | Select-Object RuleID, File, StartLine
+}
 ```
+
+对外展示前再检查这些字段是否含敏感路径。退出码 23 表示发现待核实项，扫描失败须记录为失败；若报告无法解析，记录失败类型且不输出原始报告。没有可用扫描器时说明实际检查范围。默认采用本地离线检查；TruffleHog 的凭据验证会联系服务商，使用该工具做离线检查须关闭验证和更新，并同样限制输出字段。只有任务已授权在线验证及相应服务范围时才可启用验证。[TruffleHog 验证行为](https://github.com/trufflesecurity/trufflehog#what-is-credential-verification)
 
 重点检查：
 - `.env*`、`application*.yml/yaml/properties`、`docker-compose*.yml`、Helm/K8s、Nginx、CI/CD、脚本、README、日志新增行。
@@ -68,7 +71,7 @@ trufflehog filesystem . --no-update --only-verified
 - 测试快照、Playwright trace、截图、HAR 文件是否包含 Authorization、Cookie 或用户隐私。
 
 ## 安全修复规则
-- 发现泄露风险时，先停止传播：删除导出包、清理日志、替换占位符。
+- 发现泄露风险时停止分发受影响的材料，记录已脱敏的位置和暴露范围。在已授权的编辑范围内替换占位符；删除用户文件、清理日志或改写历史前须核对归属、处置授权及证据保留要求。
 - 如果密钥已经可能进入 git、日志、CI 或外发文档，必须提示用户轮换密钥。
 - 不擅自生成生产密钥；只生成本地开发占位符或说明生成命令。
 - 不为了让测试通过写入弱默认密钥；测试用密钥必须清晰标注为 local/test only。

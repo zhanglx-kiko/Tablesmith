@@ -1,6 +1,6 @@
 ---
 name: codex-handoff
-description: 把当前任务、已改内容、验证结果、残余风险整理成下一轮 Codex 或人工可继续的交接文档，不输出私有推理链。Use at the end of long sessions, after partial completion, before switching agents/conversations, or when the user needs a migration/handoff package.
+description: 为接手任务的 Codex 或同事写工程交接，覆盖当前工作区、已验证结果、待办和继续执行的第一步。Use for resumable engineering handoffs.
 ---
 
 # Codex Handoff
@@ -8,7 +8,8 @@ description: 把当前任务、已改内容、验证结果、残余风险整理�
 ## 目标
 把本轮上下文压缩成可继续执行的交接材料，让下一轮 Codex、ChatGPT 或人工不必重新摸索，同时避免泄露私有 chain-of-thought、密钥、隐私数据或无证据猜测。
 
-## 必包含内容
+## 交接内容
+按交付物和实际工作选取。分支、提交、改动文件、安全配置和资源回收均按适用范围记录。若任务在非 Git 目录完成，给出实际产物和验证入口。
 - 用户目标和最终版本边界。
 - 本轮已完成的改动。
 - 关键设计决策和可公开依据。
@@ -64,7 +65,7 @@ git log -1 --oneline
 - 让未参与讨论的接手者仅根据交接文档及其声明的引用材料，指出当前状态、已验证/未验证事项、失败路径、约束和第一步行动。
 - 修订必须依赖作者补充背景才能继续的缺口，并记录检验状态；缺少隔离读者时标为“未独立验证”，继续交付可用交接材料。
 
-## 输出格式
+## 可选交接结构
 1. **目标**
 2. **当前状态**
 3. **已完成**
