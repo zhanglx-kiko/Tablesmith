@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Download, X, FolderOpen, Loader2, FileSpreadsheet, Image as ImageIcon, FileText } from 'lucide-react';
 import { open } from '@tauri-apps/plugin-dialog';
-import { resolveDefaultExportDir, setLastExportDir, type ExportContent } from '../services/fileService';
+import { resolveDefaultExportDir, sanitizeExportFileName, setLastExportDir, type ExportContent } from '../services/fileService';
 
 interface ExportModalProps {
   isOpen: boolean;
@@ -33,7 +33,7 @@ const ExportModal: React.FC<ExportModalProps> = ({
 
   useEffect(() => {
     if (isOpen) {
-      setFileName(defaultFileName);
+      setFileName(sanitizeExportFileName(defaultFileName, format, '表格导出'));
       setContent('raw');
       let active = true;
       setIsResolvingDir(true);
@@ -91,7 +91,7 @@ const ExportModal: React.FC<ExportModalProps> = ({
   const handleSubmit = (e?: React.FormEvent) => {
     e?.preventDefault();
     if (isExporting) return;
-    const finalName = fileName.trim() || defaultFileName;
+    const finalName = sanitizeExportFileName(fileName || defaultFileName, format, '表格导出');
     onConfirm(finalName, targetDirectory || undefined, offerContentChoice ? content : 'raw');
   };
 

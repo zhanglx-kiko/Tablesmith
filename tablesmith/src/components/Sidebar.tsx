@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
 import {
   Database,
@@ -34,6 +34,7 @@ const NAV_ITEMS = [
 
 const Sidebar: React.FC<SidebarProps> = ({ collapsed, onToggle }) => {
   const location = useLocation();
+  const [confirmClearHistory, setConfirmClearHistory] = useState(false);
   const {
     files,
     activeFileIndex,
@@ -82,6 +83,8 @@ const Sidebar: React.FC<SidebarProps> = ({ collapsed, onToggle }) => {
             <NavLink
               key={to}
               to={to}
+              title={collapsed ? label : undefined}
+              aria-label={label}
               className={`flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] font-medium transition-colors
                 ${
                   active
@@ -107,6 +110,7 @@ const Sidebar: React.FC<SidebarProps> = ({ collapsed, onToggle }) => {
               <li
                 key={idx}
                 onClick={() => setActiveFile(idx)}
+                title={f.fileName}
                 className={`group flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-[12.5px] transition-colors
                   ${
                     idx === activeFileIndex
@@ -117,11 +121,14 @@ const Sidebar: React.FC<SidebarProps> = ({ collapsed, onToggle }) => {
                 <FileTypeIcon type={f.fileType} />
                 <span className="flex-1 truncate">{f.fileName}</span>
                 <button
+                  type="button"
                   onClick={(e) => {
                     e.stopPropagation();
                     removeFile(idx);
                   }}
-                  className="hidden rounded p-0.5 text-gray-400 hover:text-red-500 group-hover:block"
+                  title={`关闭文件 ${f.fileName}`}
+                  aria-label={`从侧边栏关闭 ${f.fileName}`}
+                  className="hidden rounded p-0.5 text-gray-400 hover:text-red-500 group-hover:block cursor-pointer"
                 >
                   <X size={12} />
                 </button>
@@ -139,13 +146,37 @@ const Sidebar: React.FC<SidebarProps> = ({ collapsed, onToggle }) => {
               <History size={11} />
               最近历史
             </span>
-            <button
-              onClick={clearRecentHistory}
-              title="清空历史记录"
-              className="text-[10px] text-gray-400 hover:text-red-500 p-0.5"
-            >
-              <Trash size={11} />
-            </button>
+            {confirmClearHistory ? (
+              <span className="flex items-center gap-1" data-testid="confirm-clear-history">
+                <button
+                  type="button"
+                  onClick={() => {
+                    clearRecentHistory();
+                    setConfirmClearHistory(false);
+                  }}
+                  className="rounded bg-red-500 px-1.5 py-0.5 text-[10px] font-medium text-white hover:bg-red-600 cursor-pointer"
+                >
+                  确认清空
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmClearHistory(false)}
+                  className="rounded px-1 py-0.5 text-[10px] text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 cursor-pointer"
+                >
+                  取消
+                </button>
+              </span>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setConfirmClearHistory(true)}
+                title="清空历史记录"
+                aria-label="清空历史记录"
+                className="text-[10px] text-gray-400 hover:text-red-500 p-0.5 cursor-pointer"
+              >
+                <Trash size={11} />
+              </button>
+            )}
           </div>
           <ul className="flex flex-col gap-0.5">
             {recentHistory.slice(0, 5).map((item) => (
@@ -234,8 +265,12 @@ const Sidebar: React.FC<SidebarProps> = ({ collapsed, onToggle }) => {
 
       {/* Collapse Toggle */}
       <button
+        type="button"
         onClick={onToggle}
-        className="absolute -right-3 top-5 z-10 flex h-6 w-6 items-center justify-center rounded-full border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-400 shadow-sm transition hover:text-gray-600"
+        title={collapsed ? '展开侧边栏' : '收起侧边栏'}
+        aria-label={collapsed ? '展开侧边栏' : '收起侧边栏'}
+        aria-expanded={!collapsed}
+        className="absolute -right-3 top-5 z-10 flex h-6 w-6 items-center justify-center rounded-full border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-400 shadow-sm transition hover:text-gray-600 cursor-pointer"
       >
         {collapsed ? <ChevronRight size={13} /> : <ChevronLeft size={13} />}
       </button>

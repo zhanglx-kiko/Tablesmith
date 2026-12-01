@@ -13,8 +13,10 @@ import {
 import { useDataStore } from '../store/useDataStore';
 import { buildChartOption } from '../services/chartService';
 import { exportReportToPdf, printReport } from '../services/reportService';
+import EmptyDataState from '../components/EmptyDataState';
 import ExportModal from '../components/ExportModal';
 import { parseNumericCell } from '../utils/numberUtils';
+import { pickDefaultColumns } from '../utils/sheetColumns';
 import type { ChartType, ChartConfig } from '../types';
 
 /** KPI cards show at most two decimals; the table below keeps full precision. */
@@ -62,19 +64,31 @@ const ReportView: React.FC = () => {
   // Table rows limit
   const [tableRowCount, setTableRowCount] = useState<number>(10);
 
-  // Initialize fields when sheet changes
+  // Initialize fields when sheet changes, preferring numeric columns for KPIs and Y axis.
   React.useEffect(() => {
-    if (currentSheet && currentSheet.headers.length > 0) {
-      setChartX(currentSheet.headers[0]);
-      if (currentSheet.headers.length > 1) {
-        setChartYs([currentSheet.headers[1]]);
-        setKpiCol1(currentSheet.headers[1]);
-      }
-      if (currentSheet.headers.length > 2) {
-        setKpiCol2(currentSheet.headers[2]);
-      }
+    if (!currentSheet || currentSheet.headers.length === 0) {
+      setChartX('');
+      setChartYs([]);
+      setKpiCol1('');
+      setKpiCol2('');
+      return;
     }
+    const { category, measures } = pickDefaultColumns(currentSheet);
+    const firstY = measures[0] ?? currentSheet.headers.find((h) => h !== category) ?? '';
+    setChartX(category);
+    setChartYs(firstY ? [firstY] : []);
+    setKpiCol1(measures[0] ?? (currentSheet.headers.length > 1 ? currentSheet.headers[1] : ''));
+    setKpiCol2(measures[1] ?? '');
   }, [currentSheet]);
+
+  const handleChartXChange = (nextX: string) => {
+    setChartX(nextX);
+    if (chartYs[0] === nextX && currentSheet) {
+      const { measures } = pickDefaultColumns(currentSheet);
+      const fallback = measures.find((m) => m !== nextX) ?? currentSheet.headers.find((h) => h !== nextX) ?? '';
+      setChartYs(fallback ? [fallback] : []);
+    }
+  };
 
   // Compute KPI values
   const kpiStats = useMemo(() => {
@@ -156,11 +170,11 @@ const ReportView: React.FC = () => {
 
   if (files.length === 0) {
     return (
-      <div className="flex h-full flex-col items-center justify-center p-8 text-center text-gray-400">
-        <FileText size={48} strokeWidth={1.2} className="mb-3 text-gray-300" />
-        <h3 className="text-base font-semibold text-gray-700">暂无数据生成报表</h3>
-        <p className="mt-1 text-xs text-gray-400">请先在「数据源」模块导入报表文件</p>
-      </div>
+      <EmptyDataState
+        icon={<FileText size={48} strokeWidth={1.2} />}
+        title="暂无数据生成报表"
+        description="请先在「数据源」导入文件，再配置 KPI、图表与结论导出 A4 报告"
+      />
     );
   }
 
@@ -336,10 +350,12 @@ const ReportView: React.FC = () => {
                 </select>
               </div>
               <div>
-                <label className="text-[11px] font-medium text-gray-500 dark:text-gray-400">X 轴维度</label>
+                <label className="text-[11px] font-medium text-gray-500 dark:text-gray-400">
+                  {chartType === 'pie' ? '分类维度' : 'X 轴维度'}
+                </label>
                 <select
                   value={chartX}
-                  onChange={(e) => setChartX(e.target.value)}
+                  onChange={(e) => handleChartXChange(e.target.value)}
                   className="mt-1 w-full rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 px-2 py-1.5 text-gray-800 dark:text-gray-100 outline-none focus:border-blue-500"
                 >
                   {currentSheet?.headers.map((h) => (
@@ -455,6 +471,7 @@ const ReportView: React.FC = () => {
                       option={chartOption}
                       style={{ height: '100%', width: '100%' }}
                       opts={{ renderer: 'canvas' }}
+                      notMerge
                     />
                   </div>
                 </div>
@@ -483,7 +500,7 @@ const ReportView: React.FC = () => {
                           <tr key={rIdx} className="hover:bg-gray-50/50">
                             {row.map((cell, cIdx) => (
                               <td key={cIdx} className="px-3 py-1.5 whitespace-nowrap">
-                                {cell}
+                                {currentSheet.display?.[rIdx]?.[cIdx] || cell}
                               </td>
                             ))}
                           </tr>
@@ -498,7 +515,7 @@ const ReportView: React.FC = () => {
               {analysisNotes && (
                 <div className="mt-8 rounded-lg bg-gray-50 p-4 border-l-4 border-blue-500 text-xs leading-relaxed text-gray-600">
                   <p className="font-semibold text-gray-800 mb-1">分析总结与行动建议：</p>
-                  <p>{analysisNotes}</p>
+                  <p className="whitespace-pre-line">{analysisNotes}</p>
                 </div>
               )}
             </div>

@@ -1,23 +1,22 @@
-import React, { useState } from 'react';
+import React from 'react';
 import { BarChart3, Database } from 'lucide-react';
 import { useDataStore } from '../store/useDataStore';
 import ChartPanel from '../components/ChartPanel';
+import EmptyDataState from '../components/EmptyDataState';
 
 const ChartView: React.FC = () => {
-  const { files } = useDataStore();
+  const { files, activeFileIndex, activeSheetIndex, setActiveFile, setActiveSheet } = useDataStore();
 
-  const [fileIdx, setFileIdx] = useState(0);
-  const [sheetIdx, setSheetIdx] = useState(0);
-
-  const activeFile = files[fileIdx] ?? null;
-  const activeSheet = activeFile?.sheets[sheetIdx] ?? null;
+  const activeFile = files[activeFileIndex] ?? null;
+  const activeSheet = activeFile?.sheets[activeSheetIndex] ?? null;
 
   if (files.length === 0) {
     return (
-      <div className="flex h-full flex-col items-center justify-center gap-3 text-gray-400">
-        <Database size={44} strokeWidth={1.2} />
-        <p className="text-sm">请先导入数据文件后再创建图表</p>
-      </div>
+      <EmptyDataState
+        icon={<Database size={44} strokeWidth={1.2} />}
+        title="暂无数据可绘制图表"
+        description="请先在「数据源」导入文件，再选择维度与指标生成图表"
+      />
     );
   }
 
@@ -33,11 +32,8 @@ const ChartView: React.FC = () => {
         <label className="flex flex-col gap-1 text-xs font-medium text-gray-600 dark:text-gray-400">
           数据文件
           <select
-            value={fileIdx}
-            onChange={(e) => {
-              setFileIdx(Number(e.target.value));
-              setSheetIdx(0);
-            }}
+            value={activeFileIndex}
+            onChange={(e) => setActiveFile(Number(e.target.value))}
             className="rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 px-3 py-1.5 text-sm text-gray-800 dark:text-gray-200 outline-none focus:border-blue-500"
           >
             {files.map((f, i) => (
@@ -52,8 +48,8 @@ const ChartView: React.FC = () => {
           <label className="flex flex-col gap-1 text-xs font-medium text-gray-600 dark:text-gray-400">
             工作表
             <select
-              value={sheetIdx}
-              onChange={(e) => setSheetIdx(Number(e.target.value))}
+              value={activeSheetIndex}
+              onChange={(e) => setActiveSheet(Number(e.target.value))}
               className="rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 px-3 py-1.5 text-sm text-gray-800 dark:text-gray-200 outline-none focus:border-blue-500"
             >
               {activeFile.sheets.map((s, i) => (
@@ -76,7 +72,7 @@ const ChartView: React.FC = () => {
       {/* Chart Panel */}
       <div className="flex-1 min-h-[400px]">
         {activeSheet ? (
-          <ChartPanel sheetData={activeSheet} />
+          <ChartPanel key={`${activeFileIndex}:${activeSheetIndex}:${activeSheet.name}`} sheetData={activeSheet} />
         ) : (
           <div className="flex h-full items-center justify-center rounded-xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 text-sm text-gray-400 shadow-xs">
             无可用数据

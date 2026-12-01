@@ -1,6 +1,6 @@
 import jsPDF from 'jspdf';
 import html2canvas from 'html2canvas';
-import { saveExport, type SaveResult } from './fileService';
+import { sanitizeExportFileName, saveExport, type SaveResult } from './fileService';
 
 /**
  * Capture an HTML container and save it as an A4 PDF document.
@@ -42,7 +42,8 @@ export async function exportReportToPdf(
   }
 
   const bytes = new Uint8Array(pdf.output('arraybuffer'));
-  return saveExport(`${fileName}.pdf`, bytes, { name: 'PDF Document', extensions: ['pdf'] }, targetDirectory);
+  const safeBase = sanitizeExportFileName(fileName, 'pdf', 'Tablesmith-Report');
+  return saveExport(`${safeBase}.pdf`, bytes, { name: 'PDF Document', extensions: ['pdf'] }, targetDirectory);
 }
 
 /**

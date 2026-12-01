@@ -44,11 +44,16 @@ function loadInitialTableZoom(): number {
   }
 }
 
-export function getIsDark(theme: ThemeMode): boolean {
+export function getSystemDark(): boolean {
+  if (typeof window === 'undefined') return false;
+  return window.matchMedia?.('(prefers-color-scheme: dark)').matches ?? false;
+}
+
+export function getIsDark(theme: ThemeMode, systemDark?: boolean): boolean {
   if (typeof window === 'undefined') return false;
   if (theme === 'dark') return true;
   if (theme === 'light') return false;
-  return window.matchMedia?.('(prefers-color-scheme: dark)').matches ?? false;
+  return systemDark ?? getSystemDark();
 }
 
 export function applyThemeClass(theme: ThemeMode): void {
@@ -78,9 +83,10 @@ function loadInitialTheme(): ThemeMode {
 
 // Listen to OS system color scheme changes in real-time
 if (typeof window !== 'undefined' && window.matchMedia) {
-  window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
+  window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', (e) => {
     try {
       const state = useDataStore.getState();
+      state.setSystemDark(e.matches);
       if (state.theme === 'system') {
         applyThemeClass('system');
       }
@@ -140,6 +146,7 @@ interface DataStoreState {
   activeSheetIndex: number;
   recentHistory: RecentHistoryItem[];
   theme: ThemeMode;
+  systemDark: boolean;
   toasts: ToastItem[];
   tableZoom: number;
   valueMode: ValueMode;
@@ -157,6 +164,7 @@ interface DataStoreState {
   addSheetToFile: (fileIndex: number, newSheet: SheetData) => void;
   clearRecentHistory: () => void;
   setTheme: (theme: ThemeMode) => void;
+  setSystemDark: (dark: boolean) => void;
   setTableZoom: (zoom: number) => void;
   setValueMode: (mode: ValueMode) => void;
   showToast: (toast: {
@@ -179,6 +187,7 @@ export const useDataStore = create<DataStoreState>((set, get) => ({
   activeSheetIndex: 0,
   recentHistory: loadInitialHistory(),
   theme: loadInitialTheme(),
+  systemDark: getSystemDark(),
   tableZoom: loadInitialTableZoom(),
   valueMode: loadInitialValueMode(),
   toasts: [],
@@ -242,6 +251,8 @@ export const useDataStore = create<DataStoreState>((set, get) => ({
     set({ theme });
   },
 
+  setSystemDark: (systemDark: boolean) => set({ systemDark }),
+
   addFile: (file) =>
     set((state) => {
       const totalRows = file.sheets.reduce((sum, s) => sum + s.rows.length, 0);
@@ -282,11 +293,18 @@ export const useDataStore = create<DataStoreState>((set, get) => ({
     set((state) => {
       const newFiles = state.files.filter((_, i) => i !== index);
       let newActive = state.activeFileIndex;
-      if (newActive >= newFiles.length) {
-        newActive = Math.max(0, newFiles.length - 1);
+      let newSheet = state.activeSheetIndex;
+      if (newFiles.length === 0) {
+        newActive = 0;
+        newSheet = 0;
+      } else if (index < state.activeFileIndex) {
+        newActive = state.activeFileIndex - 1;
+      } else if (index === state.activeFileIndex) {
+        newActive = Math.min(index, newFiles.length - 1);
+        newSheet = 0;
       }
-      schedulePersistWorkspace(newFiles, newActive, 0);
-      return { files: newFiles, activeFileIndex: newActive, activeSheetIndex: 0 };
+      schedulePersistWorkspace(newFiles, newActive, newSheet);
+      return { files: newFiles, activeFileIndex: newActive, activeSheetIndex: newSheet };
     }),
 
   setActiveFile: (index) =>
@@ -328,6 +346,7 @@ export const useDataStore = create<DataStoreState>((set, get) => ({
       schedulePersistWorkspace(newFiles, fileIndex, newSheetIdx);
       return {
         files: newFiles,
+        activeFileIndex: fileIndex,
         activeSheetIndex: newSheetIdx,
       };
     }),
@@ -369,3 +388,10 @@ export const useDataStore = create<DataStoreState>((set, get) => ({
     return file.sheets[get().activeSheetIndex] ?? null;
   },
 }));
+
+/** Reactive dark-mode flag that also updates when OS color scheme changes in `system` mode. */
+export function useIsDark(): boolean {
+  const theme = useDataStore((s) => s.theme);
+  const systemDark = useDataStore((s) => s.systemDark);
+  return getIsDark(theme, systemDark);
+}

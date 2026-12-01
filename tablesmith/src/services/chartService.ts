@@ -151,11 +151,12 @@ export function buildChartOption(
 
   const baseSeries = config.yFields.map((yField, idx) => {
     const yIndex = data.headers.indexOf(yField);
-    const yData =
+    const yData: (number | null)[] =
       yIndex >= 0
         ? data.rows.map((r) => {
             const num = parseNumericCell(r[yIndex]);
-            return isNaN(num) ? 0 : num;
+            // Keep missing/non-numeric cells as gaps rather than fabricating zeros.
+            return Number.isNaN(num) ? null : num;
           })
         : [];
     return { name: yField, rawData: yData, color: colors[idx % colors.length] };
@@ -164,10 +165,11 @@ export function buildChartOption(
   // --- Pie chart ---
   if (config.type === 'pie') {
     const first = baseSeries[0];
-    const pieData = xData.map((label, i) => ({
-      name: String(label),
-      value: first?.rawData[i] ?? 0,
-    }));
+    const pieData = xData.flatMap((label, i) => {
+      const value = first?.rawData[i];
+      if (value === null || value === undefined) return [];
+      return [{ name: String(label), value }];
+    });
 
     return {
       backgroundColor: 'transparent',

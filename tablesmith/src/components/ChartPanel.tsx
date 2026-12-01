@@ -3,9 +3,10 @@ import ReactECharts from 'echarts-for-react';
 import { Download, BarChart3, Palette, Layers, Tag, SunMedium } from 'lucide-react';
 import type { SheetData, ChartConfig, ChartType, PaletteTheme } from '../types';
 import { buildChartOption } from '../services/chartService';
-import { useDataStore, getIsDark } from '../store/useDataStore';
+import { useDataStore, useIsDark } from '../store/useDataStore';
 import ExportModal from './ExportModal';
-import { saveExport } from '../services/fileService';
+import { sanitizeExportFileName, saveExport } from '../services/fileService';
+import { pickDefaultColumns } from '../utils/sheetColumns';
 
 interface ChartPanelProps {
   sheetData: SheetData;
@@ -33,25 +34,41 @@ const PALETTE_OPTIONS: { value: PaletteTheme; label: string; previewColor: strin
 
 const ChartPanel: React.FC<ChartPanelProps> = ({ sheetData, config }) => {
   const chartRef = useRef<ReactECharts>(null);
-  const theme = useDataStore((s) => s.theme);
   const showToast = useDataStore((s) => s.showToast);
-  const isDark = getIsDark(theme);
+  const isDark = useIsDark();
+
+  const defaults = useMemo(() => pickDefaultColumns(sheetData), [sheetData]);
 
   const [isExportModalOpen, setIsExportModalOpen] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
 
   const [chartType, setChartType] = useState<ChartType>(config?.type ?? 'bar');
   const [title, setTitle] = useState(config?.title ?? '');
-  const [xField, setXField] = useState<string>(config?.xField ?? sheetData.headers[0] ?? '');
-  const [yFields, setYFields] = useState<string[]>(
-    config?.yFields ?? (sheetData.headers.length > 1 ? [sheetData.headers[1]] : []),
+  const [xField, setXField] = useState<string>(
+    config?.xField ?? defaults.category ?? sheetData.headers[0] ?? '',
   );
+  const [yFields, setYFields] = useState<string[]>(() => {
+    if (config?.yFields) return config.yFields;
+    if (defaults.measures.length > 0) return [defaults.measures[0]];
+    const fallback = sheetData.headers.find((h) => h !== (defaults.category ?? sheetData.headers[0]));
+    return fallback ? [fallback] : [];
+  });
   const [paletteTheme, setPaletteTheme] = useState<PaletteTheme>(config?.paletteTheme ?? 'business');
   const [colorLightness, setColorLightness] = useState<number>(config?.colorLightness ?? 50);
   const [stack, setStack] = useState(false);
   const [showLabel, setShowLabel] = useState(false);
   const [xRotate, setXRotate] = useState<number>(0);
   const [showGridLines, setShowGridLines] = useState<boolean>(true);
+
+  const handleXFieldChange = (nextX: string) => {
+    setXField(nextX);
+    setYFields((prev) => {
+      const remaining = prev.filter((f) => f !== nextX);
+      if (remaining.length > 0) return remaining;
+      const fallback = defaults.measures.find((m) => m !== nextX) ?? sheetData.headers.find((h) => h !== nextX);
+      return fallback ? [fallback] : [];
+    });
+  };
 
   const toggleYField = (field: string) => {
     setYFields((prev) =>
@@ -95,8 +112,9 @@ const ChartPanel: React.FC<ChartPanelProps> = ({ sheetData, config }) => {
       });
       const binary = atob(url.replace(/^data:image\/png;base64,/, ''));
       const bytes = Uint8Array.from(binary, (ch) => ch.charCodeAt(0));
+      const safeBase = sanitizeExportFileName(customFileName, 'png', '图表');
       const result = await saveExport(
-        `${customFileName}.png`,
+        `${safeBase}.png`,
         bytes,
         { name: 'PNG Image', extensions: ['png'] },
         targetDirectory,
@@ -154,10 +172,10 @@ const ChartPanel: React.FC<ChartPanelProps> = ({ sheetData, config }) => {
 
         {/* X Axis */}
         <label className="flex flex-col gap-1 text-xs font-medium text-gray-500 dark:text-gray-400">
-          X 轴字段
+          {chartType === 'pie' ? '分类字段' : 'X 轴字段'}
           <select
             value={xField}
-            onChange={(e) => setXField(e.target.value)}
+            onChange={(e) => handleXFieldChange(e.target.value)}
             className="rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 px-3 py-1.5 text-xs text-gray-800 dark:text-gray-100 outline-none focus:border-blue-400"
           >
             {sheetData.headers.map((h) => (
@@ -249,17 +267,19 @@ const ChartPanel: React.FC<ChartPanelProps> = ({ sheetData, config }) => {
         </div>
 
         {/* Quick Toggles: Stack & ShowLabel & GridLines */}
-        <div className="flex items-center gap-2 pb-0.5">
-          <label className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 px-2.5 py-1.5 text-xs text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-700/50">
-            <input
-              type="checkbox"
-              checked={stack}
-              onChange={(e) => setStack(e.target.checked)}
-              className="rounded text-blue-600"
-            />
-            <Layers size={13} className="text-blue-500" />
-            堆叠累加
-          </label>
+        <div className="flex flex-wrap items-center gap-2 pb-0.5">
+          {(chartType === 'bar' || chartType === 'line' || chartType === 'area') && (
+            <label className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 px-2.5 py-1.5 text-xs text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-700/50">
+              <input
+                type="checkbox"
+                checked={stack}
+                onChange={(e) => setStack(e.target.checked)}
+                className="rounded text-blue-600"
+              />
+              <Layers size={13} className="text-blue-500" />
+              堆叠累加
+            </label>
+          )}
 
           <label className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 px-2.5 py-1.5 text-xs text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-700/50">
             <input
@@ -272,36 +292,47 @@ const ChartPanel: React.FC<ChartPanelProps> = ({ sheetData, config }) => {
             数值标签
           </label>
 
-          <label className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 px-2.5 py-1.5 text-xs text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-700/50">
-            <input
-              type="checkbox"
-              checked={showGridLines}
-              onChange={(e) => setShowGridLines(e.target.checked)}
-              className="rounded text-blue-600"
-            />
-            <BarChart3 size={13} className="text-sky-500" />
-            网格辅助线
-          </label>
+          {chartType !== 'pie' && (
+            <>
+              <label className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 px-2.5 py-1.5 text-xs text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-700/50">
+                <input
+                  type="checkbox"
+                  checked={showGridLines}
+                  onChange={(e) => setShowGridLines(e.target.checked)}
+                  className="rounded text-blue-600"
+                />
+                <BarChart3 size={13} className="text-sky-500" />
+                网格辅助线
+              </label>
 
-          {/* X Axis Label Rotation */}
-          <label className="flex items-center gap-1.5 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 px-2 py-1 text-xs text-gray-700 dark:text-gray-300">
-            <span>X轴防重叠:</span>
-            <select
-              value={xRotate}
-              onChange={(e) => setXRotate(Number(e.target.value))}
-              className="rounded bg-white dark:bg-gray-800 text-gray-800 dark:text-gray-100 px-2 py-0.5 text-xs font-medium border border-gray-200 dark:border-gray-700 outline-none cursor-pointer focus:border-blue-500"
-            >
-              <option value={0} className="bg-white dark:bg-gray-800 text-gray-800 dark:text-gray-100">水平 (0°)</option>
-              <option value={30} className="bg-white dark:bg-gray-800 text-gray-800 dark:text-gray-100">倾斜 (30°)</option>
-              <option value={45} className="bg-white dark:bg-gray-800 text-gray-800 dark:text-gray-100">倾斜 (45°)</option>
-              <option value={90} className="bg-white dark:bg-gray-800 text-gray-800 dark:text-gray-100">垂直 (90°)</option>
-            </select>
-          </label>
+              {/* X Axis Label Rotation */}
+              <label className="flex items-center gap-1.5 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 px-2 py-1 text-xs text-gray-700 dark:text-gray-300">
+                <span>X轴防重叠:</span>
+                <select
+                  value={xRotate}
+                  onChange={(e) => setXRotate(Number(e.target.value))}
+                  className="rounded bg-white dark:bg-gray-800 text-gray-800 dark:text-gray-100 px-2 py-0.5 text-xs font-medium border border-gray-200 dark:border-gray-700 outline-none cursor-pointer focus:border-blue-500"
+                >
+                  <option value={0} className="bg-white dark:bg-gray-800 text-gray-800 dark:text-gray-100">水平 (0°)</option>
+                  <option value={30} className="bg-white dark:bg-gray-800 text-gray-800 dark:text-gray-100">倾斜 (30°)</option>
+                  <option value={45} className="bg-white dark:bg-gray-800 text-gray-800 dark:text-gray-100">倾斜 (45°)</option>
+                  <option value={90} className="bg-white dark:bg-gray-800 text-gray-800 dark:text-gray-100">垂直 (90°)</option>
+                </select>
+              </label>
+            </>
+          )}
         </div>
 
         {/* Y Axis (multi-select via checkboxes) */}
         <div className="flex flex-col gap-1 text-xs font-medium text-gray-500 dark:text-gray-400 w-full">
-          <span>Y 轴对比序列</span>
+          <div className="flex items-center justify-between gap-2">
+            <span>{chartType === 'pie' ? '数值字段' : 'Y 轴对比序列'}</span>
+            {chartType === 'pie' && yFields.length > 1 && (
+              <span className="text-[11px] text-amber-600 dark:text-amber-400">
+                饼图仅展示首个所选字段（当前：{yFields[0]}）
+              </span>
+            )}
+          </div>
           <div className="flex flex-wrap gap-2">
             {sheetData.headers
               .filter((h) => h !== xField)

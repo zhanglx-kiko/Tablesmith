@@ -125,8 +125,10 @@ flowchart TD
   $$\text{Excel} \longleftrightarrow \text{CSV} \longleftrightarrow \text{XML} \longleftrightarrow \text{JSON} \longleftrightarrow \text{YAML} \longrightarrow \text{SQL}$$
 * **转换参数配置**：
   * 导出 CSV：支持自由切换 `,`（逗号）、`;`（分号）、`\t`（制表符）、`|`（竖线）分隔符。
-  * 导出 SQL：支持自定义表名，自动生成 `CREATE TABLE` DDL 语句及批量 `INSERT INTO` DML 语句，数值与字符串自动加引号防护。
-  * 导出 XML：自动包裹标准根节点 `<root>` 与行记录节点 `<record>`。
+  * 导出 JSON：支持格式化缩进或单行紧凑输出切换。
+  * 导出 SQL：支持自定义表名，自动生成批量 `INSERT INTO` 语句，数值保留原值、字符串自动转义加引号。
+  * 导出 XML：自动包裹标准根节点 `<data>` 与行记录节点 `<row>`。
+  * 全站各视图与侧边栏统一共享当前激活的文件与工作表，导出前自动清理文件名非法字符并去除重复后缀。
 
 ### 3. 模块 3：专业图表可视化（Data Visualization）
 * **图表类型矩阵**：

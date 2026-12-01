@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   Loader2,
   Plus,
@@ -70,6 +70,25 @@ const DataSourceView: React.FC = () => {
   const handleImportNew = useCallback(() => void importer.pickFiles(), [importer]);
   const handleClipboardPaste = useCallback(() => void importer.pasteClipboard(), [importer]);
 
+  // Clear pending locate highlight whenever the user switches files or sheets.
+  useEffect(() => {
+    setLocate(null);
+  }, [activeFileIndex, activeSheetIndex]);
+
+  // Standard desktop shortcut: Ctrl/Cmd+O opens the file picker when no modal is open.
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== 'o') return;
+      if (isExportModalOpen || importing) return;
+      const tag = (document.activeElement as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      e.preventDefault();
+      handleImportNew();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [handleImportNew, importing, isExportModalOpen]);
+
   if (!isInitialized) {
     return (
       <div className="flex h-full items-center justify-center p-8 bg-slate-50 dark:bg-[#0b0f19]">
@@ -119,9 +138,18 @@ const DataSourceView: React.FC = () => {
         </button>
 
         {importer.busyLabel && (
-          <span className="text-xs text-gray-500 dark:text-gray-400" aria-live="polite">
-            {importer.busyLabel}
-          </span>
+          <div className="flex items-center gap-2">
+            <span className="text-xs text-gray-500 dark:text-gray-400" aria-live="polite">
+              {importer.busyLabel}
+            </span>
+            <button
+              type="button"
+              onClick={importer.cancelImport}
+              className="rounded border border-gray-200 dark:border-gray-700 px-2 py-0.5 text-[11px] text-gray-500 dark:text-gray-400 hover:border-red-300 hover:text-red-600 dark:hover:text-red-400 transition cursor-pointer"
+            >
+              取消
+            </button>
+          </div>
         )}
 
         {activeSheet && (

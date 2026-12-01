@@ -7,12 +7,12 @@ import ChartView from './views/ChartView';
 import ProcessView from './views/ProcessView';
 import ReportView from './views/ReportView';
 import GlobalToast from './components/GlobalToast';
-import { useDataStore, applyThemeClass, getIsDark } from './store/useDataStore';
+import { useDataStore, applyThemeClass, useIsDark } from './store/useDataStore';
 
 const App: React.FC = () => {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const theme = useDataStore((s) => s.theme);
-  const isDark = getIsDark(theme);
+  const isDark = useIsDark();
 
   useEffect(() => {
     applyThemeClass(theme);

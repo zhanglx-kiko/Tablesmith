@@ -264,8 +264,36 @@ export interface BuiltExport {
   payload: string | Uint8Array;
 }
 
+export interface ExportOptions {
+  /** CSV field delimiter (defaults to `,`). */
+  csvDelimiter?: string;
+  /** Pretty-print JSON with 2-space indentation (defaults to `true`). */
+  prettyJson?: boolean;
+  /** Target SQL table name (falls back to sanitized sheet name). */
+  sqlTableName?: string;
+}
+
+/**
+ * Make a user-supplied base file name safe for Windows/macOS paths and strip a duplicate
+ * trailing extension (e.g. typing `sales.csv` when exporting `.csv` stays `sales`).
+ */
+export function sanitizeExportFileName(rawName: string, extension: string, fallback = 'export'): string {
+  const ext = extension.replace(/^\.+/, '').toLowerCase();
+  let name = rawName.trim().replace(/[\\/:*?"<>|]+/g, '_').replace(/[\u0000-\u001f]+/g, '');
+  if (ext && name.toLowerCase().endsWith(`.${ext}`)) {
+    name = name.slice(0, -(ext.length + 1)).trim();
+  }
+  name = name.replace(/[. ]+$/g, '');
+  return name || fallback;
+}
+
 /** Serialise a sheet in the given format (pure; `exportFile` adds the save dialog). */
-export function buildExport(data: SheetData, format: ExportFormat, content: ExportContent = 'raw'): BuiltExport {
+export function buildExport(
+  data: SheetData,
+  format: ExportFormat,
+  content: ExportContent = 'raw',
+  options: ExportOptions = {},
+): BuiltExport {
   let textContent: string | null = null;
   let binaryContent: Uint8Array | null = null;
   let extension = format as string;
@@ -281,11 +309,11 @@ export function buildExport(data: SheetData, format: ExportFormat, content: Expo
 
   switch (format) {
     case 'csv': {
-      textContent = Papa.unparse(records);
+      textContent = Papa.unparse(records, { delimiter: options.csvDelimiter || ',' });
       break;
     }
     case 'json': {
-      textContent = JSON.stringify(records, null, 2);
+      textContent = JSON.stringify(records, null, options.prettyJson === false ? undefined : 2);
       break;
     }
     case 'xlsx': {
@@ -311,7 +339,8 @@ export function buildExport(data: SheetData, format: ExportFormat, content: Expo
       break;
     }
     case 'sql': {
-      const tableName = (data.name || 'table_data').replace(/[^a-zA-Z0-9_]/g, '_') || 'table_data';
+      const rawTable = options.sqlTableName?.trim() || data.name || 'table_data';
+      const tableName = rawTable.replace(/[^a-zA-Z0-9_]/g, '_') || 'table_data';
       const cols = data.headers.map((h) => `\`${h.replace(/`/g, '')}\``).join(', ');
       const insertStatements = rows.map((row) => {
         const values = row
@@ -341,7 +370,9 @@ export async function exportFile(
   fileName: string,
   targetDirectory?: string,
   content: ExportContent = 'raw',
+  options?: ExportOptions,
 ): Promise<SaveResult> {
-  const { extension, payload } = buildExport(data, format, content);
-  return saveExport(`${fileName}.${extension}`, payload, { name: format.toUpperCase(), extensions: [extension] }, targetDirectory);
+  const { extension, payload } = buildExport(data, format, content, options);
+  const safeBase = sanitizeExportFileName(fileName, extension, '表格导出');
+  return saveExport(`${safeBase}.${extension}`, payload, { name: format.toUpperCase(), extensions: [extension] }, targetDirectory);
 }

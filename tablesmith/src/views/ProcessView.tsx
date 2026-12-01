@@ -8,7 +8,6 @@ import {
   RotateCcw,
   Save,
   PlusCircle,
-  CheckCircle,
   FileSpreadsheet,
   ShieldCheck,
   GitMerge,
@@ -22,6 +21,7 @@ import {
 } from 'lucide-react';
 import { useDataStore } from '../store/useDataStore';
 import DataTable from '../components/DataTable';
+import EmptyDataState from '../components/EmptyDataState';
 import ExportModal from '../components/ExportModal';
 import PivotDetailModal from '../components/PivotDetailModal';
 import StepsPanel, { type AppliedStep, type CarriedSteps } from '../components/StepsPanel';
@@ -29,7 +29,8 @@ import { open } from '@tauri-apps/plugin-dialog';
 import { invoke } from '@tauri-apps/api/core';
 import type { ReadFileResponse } from '../services/import';
 import type { SheetData } from '../types';
-import { exportFile, saveExport } from '../services/fileService';
+import { exportFile, saveExport, type ExportContent } from '../services/fileService';
+import { pickDefaultColumns } from '../utils/sheetColumns';
 import { CompareError, compareSheets, compareToSheet, type CompareResult } from '../services/compareService';
 import {
   RecipeError,
@@ -74,7 +75,6 @@ const ProcessView: React.FC = () => {
   // Staging processed sheet data for live preview
   const [workingSheet, setWorkingSheet] = useState<SheetData | null>(originalSheet);
   const [activeTab, setActiveTab] = useState<'clean' | 'filter' | 'compute' | 'pivot' | 'mask' | 'join' | 'columns'>('clean');
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [isConfirmOverwriteOpen, setIsConfirmOverwriteOpen] = useState(false);
 
   /** Steps applied to workingSheet since it was last reset, oldest first. */
@@ -86,6 +86,23 @@ const ProcessView: React.FC = () => {
   useEffect(() => {
     stepsRef.current = steps;
   }, [steps]);
+
+  // Esc closes the overwrite confirmation modal.
+  useEffect(() => {
+    if (!isConfirmOverwriteOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setIsConfirmOverwriteOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isConfirmOverwriteOpen]);
+
+  // Drill-down and iterative pivot tuning: while the table shows a pivot result,
+  // `pivotSource` is the table the pivot step ran on.
+  const lastStep = steps[steps.length - 1];
+  const pivotStep = lastStep?.step?.op === 'pivot' && lastStep.sheet === workingSheet ? lastStep : null;
+  const pivotSource = pivotStep ? (steps.length > 1 ? steps[steps.length - 2].sheet : originalSheet) : null;
+  const pivotInputSheet = pivotSource ?? workingSheet;
 
   // Sync working sheet when selected file/sheet changes. Switching to another sheet
   // offers the recorded steps for replay there; saving over the same sheet just bakes
@@ -101,6 +118,15 @@ const ProcessView: React.FC = () => {
     }
     setSteps([]);
     setWorkingSheet(originalSheet);
+    setDedupCol('__ALL__');
+    setFilterConditions([]);
+    setSelectedColsToDelete([]);
+    setCompareSummary(null);
+    setPivotSubRow('__NONE__');
+    setPivotCol('__NONE__');
+    setPivotFilterField('__NONE__');
+    setPivotFilterVal('__ALL__');
+    setPivotDetail(null);
   }, [originalSheet]);
 
   /** Show a step's result and add it to the step list. */
@@ -162,9 +188,8 @@ const ProcessView: React.FC = () => {
     }
   };
 
-  const showToast = (msg: string) => {
-    setToastMessage(msg);
-    setTimeout(() => setToastMessage(null), 3000);
+  const showToast = (msg: string, type: 'success' | 'info' = 'success') => {
+    showGlobalToast({ type, title: msg, duration: 2800 });
   };
 
   // ---------------- Clean state ----------------
@@ -237,20 +262,27 @@ const ProcessView: React.FC = () => {
 
   useEffect(() => {
     if (workingSheet && workingSheet.headers.length > 0) {
-      setComputeColA(workingSheet.headers[0]);
-      if (workingSheet.headers.length > 1) {
-        setComputeColB(workingSheet.headers[1]);
-      }
+      const defaults = pickDefaultColumns(workingSheet);
+      setComputeColA((prev) =>
+        prev && workingSheet.headers.includes(prev)
+          ? prev
+          : (defaults.measures[0] ?? workingSheet.headers[0]),
+      );
+      setComputeColB((prev) =>
+        prev && workingSheet.headers.includes(prev)
+          ? prev
+          : (defaults.measures[1] ?? workingSheet.headers[1] ?? workingSheet.headers[0]),
+      );
     }
   }, [workingSheet]);
 
   const handleAddComputedColumn = () => {
     if (!workingSheet || !newColName.trim()) {
-      showToast('请输入新列名称');
+      showToast('请输入新列名称', 'info');
       return;
     }
     if (workingSheet.headers.includes(newColName.trim())) {
-      showToast('列名已存在，请使用其他名称');
+      showToast('列名已存在，请使用其他名称', 'info');
       return;
     }
 
@@ -291,31 +323,43 @@ const ProcessView: React.FC = () => {
   const [pivotShowColTotal, setPivotShowColTotal] = useState<boolean>(true);
 
   useEffect(() => {
-    if (workingSheet && workingSheet.headers.length > 0) {
-      if (!pivotRow || !workingSheet.headers.includes(pivotRow)) {
-        setPivotRow(workingSheet.headers[0]);
-      }
-      if (!pivotVal || !workingSheet.headers.includes(pivotVal)) {
-        setPivotVal(workingSheet.headers.length > 1 ? workingSheet.headers[1] : workingSheet.headers[0]);
-      }
+    if (!pivotInputSheet || pivotInputSheet.headers.length === 0) return;
+    const headers = pivotInputSheet.headers;
+    const defaults = pickDefaultColumns(pivotInputSheet);
+    const nextRow = pivotRow && headers.includes(pivotRow) ? pivotRow : (defaults.category || headers[0]);
+    const nextSubRow = pivotSubRow !== '__NONE__' && headers.includes(pivotSubRow) && pivotSubRow !== nextRow ? pivotSubRow : '__NONE__';
+    const nextCol = pivotCol !== '__NONE__' && headers.includes(pivotCol) && pivotCol !== nextRow && pivotCol !== nextSubRow ? pivotCol : '__NONE__';
+    const used = new Set([nextRow, nextSubRow, nextCol]);
+    const nextVal =
+      pivotVal && headers.includes(pivotVal) && !used.has(pivotVal)
+        ? pivotVal
+        : (defaults.measures.find((m) => !used.has(m)) ?? headers.find((h) => !used.has(h)) ?? headers[0]);
+
+    if (nextRow !== pivotRow) setPivotRow(nextRow);
+    if (nextSubRow !== pivotSubRow) setPivotSubRow(nextSubRow);
+    if (nextCol !== pivotCol) setPivotCol(nextCol);
+    if (nextVal !== pivotVal) setPivotVal(nextVal);
+    if (pivotFilterField !== '__NONE__' && !headers.includes(pivotFilterField)) {
+      setPivotFilterField('__NONE__');
+      setPivotFilterVal('__ALL__');
     }
-  }, [workingSheet]);
+  }, [pivotInputSheet, pivotRow, pivotSubRow, pivotCol, pivotVal, pivotFilterField]);
 
   const pivotFilterOptions = useMemo(() => {
-    if (!workingSheet || pivotFilterField === '__NONE__') return [];
-    const idx = workingSheet.headers.indexOf(pivotFilterField);
+    if (!pivotInputSheet || pivotFilterField === '__NONE__') return [];
+    const idx = pivotInputSheet.headers.indexOf(pivotFilterField);
     if (idx < 0) return [];
     const set = new Set<string>();
-    workingSheet.rows.forEach((r) => {
+    pivotInputSheet.rows.forEach((r) => {
       const v = String(r[idx] ?? '').trim();
       if (v) set.add(v);
     });
     return Array.from(set).slice(0, 50);
-  }, [workingSheet, pivotFilterField]);
+  }, [pivotInputSheet, pivotFilterField]);
 
   const handleApplyPivot = () => {
-    if (!workingSheet || !pivotRow || !pivotVal) {
-      showToast('请选择透视行维度和统计指标');
+    if (!pivotInputSheet || !pivotRow || !pivotVal) {
+      showToast('请选择透视行维度和统计指标', 'info');
       return;
     }
     const pivotConfig = {
@@ -331,9 +375,26 @@ const ProcessView: React.FC = () => {
       showRowTotal: pivotShowRowTotal,
       showColTotal: pivotShowColTotal,
     };
-    const result = generatePivotTable(workingSheet, pivotConfig);
-    record({ op: 'pivot', config: pivotConfig }, result);
-    showToast(`透视表生成成功：${result.rows.length} 行 × ${result.headers.length} 列`);
+    const result = generatePivotTable(pivotInputSheet, pivotConfig);
+    if (pivotStep) {
+      // Tweaking pivot options replaces the latest pivot step using its source table,
+      // rather than pivoting the previous pivot output + Grand Total row.
+      const stepObj: RecipeStep = { op: 'pivot', config: pivotConfig };
+      setSteps((prev) => [
+        ...prev.slice(0, -1),
+        {
+          step: stepObj,
+          label: describeStep(stepObj),
+          rowsBefore: pivotInputSheet.rows.length,
+          rowsAfter: result.rows.length,
+          sheet: result,
+        },
+      ]);
+      setWorkingSheet(result);
+    } else {
+      record({ op: 'pivot', config: pivotConfig }, result);
+    }
+    showToast(`透视表已生成：${result.rows.length} 行 × ${result.headers.length} 列`);
   };
 
   // ---------------- Data Masking state ----------------
@@ -342,7 +403,7 @@ const ProcessView: React.FC = () => {
 
   useEffect(() => {
     if (workingSheet && workingSheet.headers.length > 0) {
-      setMaskCol(workingSheet.headers[0]);
+      setMaskCol((prev) => (prev && workingSheet.headers.includes(prev) ? prev : workingSheet.headers[0]));
     }
   }, [workingSheet]);
 
@@ -374,15 +435,27 @@ const ProcessView: React.FC = () => {
       : targetFile.fileName
     : '';
 
+  // Default the merge/compare target to another open file when available, and keep indices in bounds.
+  useEffect(() => {
+    if (files.length === 0) return;
+    if (targetFileIdx >= files.length || (files.length > 1 && targetFileIdx === activeFileIndex)) {
+      const nextIdx = files.length > 1 ? (activeFileIndex === 0 ? 1 : 0) : 0;
+      setTargetFileIdx(nextIdx);
+      setTargetSheetIdx(0);
+    } else if (targetSheetIdx >= (files[targetFileIdx]?.sheets.length ?? 0)) {
+      setTargetSheetIdx(0);
+    }
+  }, [files.length, activeFileIndex]);
+
   useEffect(() => {
     if (workingSheet && workingSheet.headers.length > 0) {
-      setJoinKeyA(workingSheet.headers[0]);
+      setJoinKeyA((prev) => (prev && workingSheet.headers.includes(prev) ? prev : workingSheet.headers[0]));
     }
   }, [workingSheet]);
 
   useEffect(() => {
     if (targetSheet && targetSheet.headers.length > 0) {
-      setJoinKeyB(targetSheet.headers[0]);
+      setJoinKeyB((prev) => (prev && targetSheet.headers.includes(prev) ? prev : targetSheet.headers[0]));
     }
   }, [targetSheet]);
 
@@ -456,6 +529,10 @@ const ProcessView: React.FC = () => {
 
   const handleDeleteColumns = () => {
     if (!workingSheet || selectedColsToDelete.length === 0) return;
+    if (selectedColsToDelete.length >= workingSheet.headers.length) {
+      showToast('请至少保留 1 列数据', 'info');
+      return;
+    }
     const result = deleteColumns(workingSheet, selectedColsToDelete);
     record({ op: 'deleteColumns', columns: selectedColsToDelete }, result);
     setSelectedColsToDelete([]);
@@ -469,7 +546,8 @@ const ProcessView: React.FC = () => {
     setCompareSummary(null);
     setFilterConditions([]);
     setSelectedColsToDelete([]);
-    showToast('已重置为原始数据');
+    setPivotDetail(null);
+    showToast('已重置为原始数据', 'info');
   };
 
   const handleSaveOverwrite = () => {
@@ -500,11 +578,7 @@ const ProcessView: React.FC = () => {
   };
 
   // Drill-down: while the table shows a pivot result, double-clicking a value cell lists
-  // the source rows behind it (Excel's Show Details). The source is the table the pivot
-  // step ran on.
-  const lastStep = steps[steps.length - 1];
-  const pivotStep = lastStep?.step?.op === 'pivot' && lastStep.sheet === workingSheet ? lastStep : null;
-  const pivotSource = pivotStep ? (steps.length > 1 ? steps[steps.length - 2].sheet : originalSheet) : null;
+  // the source rows behind it (Excel's Show Details).
   const [pivotDetail, setPivotDetail] = useState<{ detail: PivotCellDetail; value: string } | null>(null);
   const handlePivotCellDoubleClick = useCallback(
     (row: number, col: number) => {
@@ -552,11 +626,15 @@ const ProcessView: React.FC = () => {
     setIsPivotExportModalOpen(true);
   };
 
-  const handleConfirmExportPivot = async (customFileName: string, targetDirectory?: string) => {
+  const handleConfirmExportPivot = async (
+    customFileName: string,
+    targetDirectory?: string,
+    content: ExportContent = 'raw',
+  ) => {
     if (!workingSheet) return;
     setIsPivotExporting(true);
     try {
-      const result = await exportFile(workingSheet, pivotExportFormat, customFileName, targetDirectory);
+      const result = await exportFile(workingSheet, pivotExportFormat, customFileName, targetDirectory, content);
       if (result.saved) {
         showGlobalToast({
           type: 'success',
@@ -594,11 +672,11 @@ const ProcessView: React.FC = () => {
 
   if (files.length === 0) {
     return (
-      <div className="flex h-full flex-col items-center justify-center p-8 text-center text-gray-400">
-        <FileSpreadsheet size={48} strokeWidth={1.2} className="mb-3 text-gray-300" />
-        <h3 className="text-base font-semibold text-gray-700 dark:text-gray-200">暂无数据可处理</h3>
-        <p className="mt-1 text-xs text-gray-400">请先在「数据源」模块导入 Excel、CSV 或 XML 文件</p>
-      </div>
+      <EmptyDataState
+        icon={<FileSpreadsheet size={48} strokeWidth={1.2} />}
+        title="暂无数据可处理"
+        description="请先在「数据源」导入文件，再进行清洗、筛选、透视或对比"
+      />
     );
   }
 
@@ -661,23 +739,29 @@ const ProcessView: React.FC = () => {
         {/* Global Save Actions */}
         <div className="flex items-center gap-2">
           <button
+            type="button"
             onClick={handleReset}
-            className="flex items-center gap-1.5 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 px-3 py-1.5 text-xs font-medium text-gray-600 dark:text-gray-300 shadow-sm transition hover:bg-gray-50 dark:hover:bg-gray-700 active:scale-95"
-            title="撤销所有未保存的修改，还原为原始状态"
+            disabled={steps.length === 0}
+            className="flex items-center gap-1.5 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 px-3 py-1.5 text-xs font-medium text-gray-600 dark:text-gray-300 shadow-sm transition hover:bg-gray-50 dark:hover:bg-gray-700 active:scale-95 disabled:opacity-40 disabled:pointer-events-none cursor-pointer"
+            title={steps.length === 0 ? '当前没有未保存的修改' : '撤销所有未保存的修改，还原为原始状态'}
           >
             <RotateCcw size={13} />
             重置
           </button>
           <button
+            type="button"
             onClick={handleSaveOverwrite}
-            className="flex items-center gap-1.5 rounded-lg border border-blue-600 bg-blue-50 dark:bg-blue-900/30 px-3 py-1.5 text-xs font-medium text-blue-600 dark:text-blue-400 shadow-sm transition hover:bg-blue-100 dark:hover:bg-blue-900/50 active:scale-95"
+            disabled={steps.length === 0}
+            className="flex items-center gap-1.5 rounded-lg border border-blue-600 bg-blue-50 dark:bg-blue-900/30 px-3 py-1.5 text-xs font-medium text-blue-600 dark:text-blue-400 shadow-sm transition hover:bg-blue-100 dark:hover:bg-blue-900/50 active:scale-95 disabled:opacity-40 disabled:pointer-events-none cursor-pointer"
+            title={steps.length === 0 ? '请先执行处理步骤' : '用当前处理结果覆盖原工作表'}
           >
             <Save size={13} />
             覆盖当前表
           </button>
           <button
+            type="button"
             onClick={handleSaveAsNewSheet}
-            className="flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-medium text-white shadow-sm transition hover:bg-blue-700 active:scale-95"
+            className="flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-medium text-white shadow-sm transition hover:bg-blue-700 active:scale-95 cursor-pointer"
           >
             <PlusCircle size={13} />
             另存为新工作表
@@ -922,14 +1006,13 @@ const ProcessView: React.FC = () => {
 
                   {filterConditions.length > 0 && (
                     <button
+                      type="button"
                       onClick={() => {
                         setFilterConditions([]);
-                        setWorkingSheet(originalSheet);
-                        setSteps([]);
-                        showToast('已清除所有筛选条件并恢复原始数据');
+                        showToast('已清空筛选条件', 'info');
                       }}
-                      className="rounded-lg border border-gray-200 dark:border-gray-700 px-3 py-1.5 text-xs text-gray-500 dark:text-gray-400 hover:text-red-500 dark:hover:text-red-400 transition"
-                      title="重置并清除所有筛选"
+                      className="rounded-lg border border-gray-200 dark:border-gray-700 px-3 py-1.5 text-xs text-gray-500 dark:text-gray-400 hover:text-red-500 dark:hover:text-red-400 transition cursor-pointer"
+                      title="仅清空上方筛选条件（不影响已执行的其他步骤）"
                     >
                       清空条件
                     </button>
@@ -956,6 +1039,12 @@ const ProcessView: React.FC = () => {
                     type="text"
                     value={newColName}
                     onChange={(e) => setNewColName(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleAddComputedColumn();
+                      }
+                    }}
                     placeholder="如：利润率 或 组合全称"
                     className="mt-1 w-full rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 px-3 py-1.5 text-xs text-gray-800 dark:text-gray-200 outline-none focus:border-blue-400"
                   />
@@ -1076,20 +1165,19 @@ const ProcessView: React.FC = () => {
 
             {/* 4. Pivot Table Tab */}
             {activeTab === 'pivot' && (
-              <div className="space-y-4" data-testid="pivot-panel">
-                <div className="rounded-xl border border-gray-200 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-800/50 p-3.5 space-y-3.5">
-                  <div className="flex items-center justify-between">
+              <div className="space-y-3" data-testid="pivot-panel">
+                <div className="rounded-xl border border-gray-200 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-800/50 p-3.5 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
                     <h4 className="flex items-center gap-1.5 text-xs font-semibold text-gray-800 dark:text-gray-200">
                       <Grid3X3 size={14} className="text-amber-500" />
-                      Excel 级多维数据透视表
+                      数据透视表
                     </h4>
-                    <span className="text-[10px] font-medium bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-400 px-1.5 py-0.5 rounded">
-                      增强版
-                    </span>
+                    {pivotStep && (
+                      <span className="text-[11px] text-amber-600 dark:text-amber-400">
+                        修改条件后点击重新生成
+                      </span>
+                    )}
                   </div>
-                  <p className="text-[11px] text-gray-500 dark:text-gray-400 leading-relaxed">
-                    媲美 Excel 透视表四象限建模：行分级展开、列交叉对比、6大统计聚合及占比分析。
-                  </p>
 
                   {/* Zone 1: 行维度 (Rows) */}
                   <div className="space-y-2 rounded-lg border border-gray-200/80 dark:border-gray-700/80 bg-white/70 dark:bg-gray-900/70 p-2.5">
@@ -1104,7 +1192,7 @@ const ProcessView: React.FC = () => {
                         onChange={(e) => setPivotRow(e.target.value)}
                         className="mt-0.5 w-full rounded border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 px-2 py-1 text-xs text-gray-800 dark:text-gray-200 outline-none"
                       >
-                        {workingSheet?.headers.map((h) => (
+                        {pivotInputSheet?.headers.map((h) => (
                           <option key={h} value={h}>
                             {h}
                           </option>
@@ -1120,7 +1208,7 @@ const ProcessView: React.FC = () => {
                         className="mt-0.5 w-full rounded border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 px-2 py-1 text-xs text-gray-800 dark:text-gray-200 outline-none"
                       >
                         <option value="__NONE__">无 (单层行维度)</option>
-                        {workingSheet?.headers
+                        {pivotInputSheet?.headers
                           .filter((h) => h !== pivotRow)
                           .map((h) => (
                             <option key={h} value={h}>
@@ -1143,7 +1231,7 @@ const ProcessView: React.FC = () => {
                       className="mt-0.5 w-full rounded border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 px-2 py-1 text-xs text-gray-800 dark:text-gray-200 outline-none"
                     >
                       <option value="__NONE__">不使用列交叉 (单表汇总)</option>
-                      {workingSheet?.headers
+                      {pivotInputSheet?.headers
                         .filter((h) => h !== pivotRow && h !== pivotSubRow)
                         .map((h) => (
                           <option key={h} value={h}>
@@ -1167,7 +1255,7 @@ const ProcessView: React.FC = () => {
                           onChange={(e) => setPivotVal(e.target.value)}
                           className="mt-0.5 w-full rounded border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 px-2 py-1 text-xs text-gray-800 dark:text-gray-200 outline-none"
                         >
-                          {workingSheet?.headers
+                          {pivotInputSheet?.headers
                             .filter((h) => h !== pivotRow && h !== pivotSubRow && h !== pivotCol)
                             .map((h) => (
                               <option key={h} value={h}>
@@ -1231,7 +1319,7 @@ const ProcessView: React.FC = () => {
                           className="mt-0.5 w-full rounded border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 px-2 py-1 text-xs text-gray-800 dark:text-gray-200 outline-none"
                         >
                           <option value="__NONE__">不筛选 (全部数据)</option>
-                          {workingSheet?.headers.map((h) => (
+                          {pivotInputSheet?.headers.map((h) => (
                             <option key={h} value={h}>
                               {h}
                             </option>
@@ -1283,7 +1371,7 @@ const ProcessView: React.FC = () => {
                           onChange={(e) => setPivotShowRowTotal(e.target.checked)}
                           className="rounded text-blue-600"
                         />
-                        显示行汇总 (Row Total)
+                        显示行汇总
                       </label>
                       <label className="flex cursor-pointer items-center gap-1.5 text-[11px] text-gray-600 dark:text-gray-300">
                         <input
@@ -1292,7 +1380,7 @@ const ProcessView: React.FC = () => {
                           onChange={(e) => setPivotShowColTotal(e.target.checked)}
                           className="rounded text-blue-600"
                         />
-                        显示列总计 (Col Total)
+                        显示列总计
                       </label>
                     </div>
                   </div>
@@ -1301,28 +1389,31 @@ const ProcessView: React.FC = () => {
                   <div className="flex flex-col gap-2 pt-1">
                     <div className="flex items-center gap-2">
                       <button
+                        type="button"
                         onClick={handleApplyPivot}
-                        className="flex-1 flex items-center justify-center gap-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white py-2 text-xs font-semibold shadow-xs transition active:scale-95"
+                        className="flex-1 flex items-center justify-center gap-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white py-2 text-xs font-semibold shadow-xs transition active:scale-95 cursor-pointer"
                       >
                         <Grid3X3 size={13} />
                         生成并预览透视表
                       </button>
-                      {workingSheet !== originalSheet && (
+                      {pivotStep && (
                         <button
-                          onClick={handleReset}
-                          className="flex items-center gap-1 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 hover:bg-gray-50 dark:hover:bg-gray-800 text-gray-600 dark:text-gray-300 px-3 py-2 text-xs font-medium transition active:scale-95"
-                          title="恢复未透视的原始数据"
+                          type="button"
+                          onClick={handleUndoStep}
+                          className="flex items-center gap-1 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 hover:bg-gray-50 dark:hover:bg-gray-800 text-gray-600 dark:text-gray-300 px-3 py-2 text-xs font-medium transition active:scale-95 cursor-pointer"
+                          title="退出透视预览，回到透视前的数据"
                         >
                           <RotateCcw size={12} />
-                          恢复原表
+                          返回源表
                         </button>
                       )}
                     </div>
 
                     <button
+                      type="button"
                       onClick={handlePivotToChart}
                       disabled={!workingSheet}
-                      className="flex items-center justify-center gap-1.5 w-full rounded-lg bg-blue-600 hover:bg-blue-700 text-white py-1.5 text-xs font-semibold shadow-xs transition active:scale-95 disabled:opacity-50"
+                      className="flex items-center justify-center gap-1.5 w-full rounded-lg bg-blue-600 hover:bg-blue-700 text-white py-1.5 text-xs font-semibold shadow-xs transition active:scale-95 disabled:opacity-50 cursor-pointer"
                       title="将当前透视表存为工作表并直接跳转到图表页面制作可视化"
                     >
                       <BarChart3 size={13} />
@@ -1331,41 +1422,23 @@ const ProcessView: React.FC = () => {
 
                     <div className="flex items-center gap-2">
                       <button
+                        type="button"
                         onClick={() => handleOpenExportPivot('xlsx')}
                         disabled={!workingSheet}
-                        className="flex-1 flex items-center justify-center gap-1 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 hover:bg-gray-50 dark:hover:bg-gray-800 text-gray-700 dark:text-gray-200 py-1.5 text-xs font-medium transition active:scale-95 disabled:opacity-50"
+                        className="flex-1 flex items-center justify-center gap-1 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 hover:bg-gray-50 dark:hover:bg-gray-800 text-gray-700 dark:text-gray-200 py-1.5 text-xs font-medium transition active:scale-95 disabled:opacity-50 cursor-pointer"
                       >
                         <Download size={12} className="text-emerald-500" />
                         导出 Excel
                       </button>
 
                       <button
+                        type="button"
                         onClick={() => handleOpenExportPivot('csv')}
                         disabled={!workingSheet}
-                        className="flex-1 flex items-center justify-center gap-1 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 hover:bg-gray-50 dark:hover:bg-gray-800 text-gray-700 dark:text-gray-200 py-1.5 text-xs font-medium transition active:scale-95 disabled:opacity-50"
+                        className="flex-1 flex items-center justify-center gap-1 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 hover:bg-gray-50 dark:hover:bg-gray-800 text-gray-700 dark:text-gray-200 py-1.5 text-xs font-medium transition active:scale-95 disabled:opacity-50 cursor-pointer"
                       >
                         <Download size={12} className="text-violet-500" />
                         导出 CSV
-                      </button>
-                    </div>
-
-                    <div className="flex items-center gap-2">
-                      <button
-                        onClick={handleSaveAsNewSheet}
-                        disabled={!workingSheet}
-                        className="flex-1 flex items-center justify-center gap-1 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 hover:bg-gray-50 dark:hover:bg-gray-800 text-gray-700 dark:text-gray-200 py-1.5 text-xs font-medium transition active:scale-95"
-                      >
-                        <PlusCircle size={12} className="text-emerald-500" />
-                        存为新工作表
-                      </button>
-
-                      <button
-                        onClick={handleReset}
-                        className="flex items-center justify-center gap-1 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 hover:bg-gray-50 dark:hover:bg-gray-800 text-gray-500 dark:text-gray-400 px-3 py-1.5 text-xs font-medium transition active:scale-95"
-                        title="还原为原始数据"
-                      >
-                        <RotateCcw size={12} />
-                        重置
                       </button>
                     </div>
                   </div>
@@ -1381,7 +1454,7 @@ const ProcessView: React.FC = () => {
                     <ShieldCheck size={14} className="text-emerald-500" />
                     敏感数据打码脱敏
                   </h4>
-                  <p className="text-xs text-gray-500 dark:text-gray-400">保护隐私数据，适用于演示演示、外部汇报或脱敏导出。</p>
+                  <p className="text-xs text-gray-500 dark:text-gray-400">保护隐私数据，适用于演示、外部汇报或脱敏导出。</p>
 
                   <div>
                     <label className="text-[11px] font-medium text-gray-500 dark:text-gray-400">选择脱敏目标列</label>
@@ -1653,12 +1726,19 @@ const ProcessView: React.FC = () => {
                 </div>
 
                 {selectedColsToDelete.length > 0 && (
-                  <button
-                    onClick={handleDeleteColumns}
-                    className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-red-600 py-1.5 text-xs font-medium text-white transition hover:bg-red-700 active:scale-95"
-                  >
-                    <Trash2 size={13} /> 删除所选 {selectedColsToDelete.length} 列
-                  </button>
+                  <>
+                    {workingSheet && selectedColsToDelete.length >= workingSheet.headers.length && (
+                      <p className="text-[11px] text-amber-600 dark:text-amber-400">请至少保留 1 列数据。</p>
+                    )}
+                    <button
+                      type="button"
+                      onClick={handleDeleteColumns}
+                      disabled={Boolean(workingSheet && selectedColsToDelete.length >= workingSheet.headers.length)}
+                      className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-red-600 py-1.5 text-xs font-medium text-white transition hover:bg-red-700 active:scale-95 disabled:opacity-40 disabled:pointer-events-none cursor-pointer"
+                    >
+                      <Trash2 size={13} /> 删除所选 {selectedColsToDelete.length} 列
+                    </button>
+                  </>
                 )}
               </div>
             )}
@@ -1695,14 +1775,6 @@ const ProcessView: React.FC = () => {
         </div>
       </div>
 
-      {/* Floating Notification Toast */}
-      {toastMessage && (
-        <div className="fixed bottom-6 right-6 z-50 flex items-center gap-2 rounded-xl bg-gray-900 px-4 py-2 text-xs font-medium text-white shadow-xl">
-          <CheckCircle size={15} className="text-emerald-400" />
-          {toastMessage}
-        </div>
-      )}
-
       <PivotDetailModal
         detail={pivotDetail?.detail ?? null}
         value={pivotDetail?.value ?? ''}
@@ -1717,19 +1789,25 @@ const ProcessView: React.FC = () => {
         defaultFileName={`透视分析_${pivotRow || '数据'}`}
         format={pivotExportFormat}
         isExporting={isPivotExporting}
+        offerContentChoice={Boolean(workingSheet?.display)}
         onClose={() => setIsPivotExportModalOpen(false)}
         onConfirm={handleConfirmExportPivot}
       />
 
       {/* Confirm Overwrite Modal */}
       {isConfirmOverwriteOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4" data-testid="confirm-overwrite">
           <div
             onClick={() => setIsConfirmOverwriteOpen(false)}
             className="fixed inset-0 bg-black/50 dark:bg-black/70 backdrop-blur-xs transition-opacity"
           />
-          <div className="relative w-full max-w-sm rounded-2xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-[#111827] p-5 shadow-2xl transition-all">
-            <h3 className="text-sm font-semibold text-gray-900 dark:text-gray-100 mb-2">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="confirm-overwrite-title"
+            className="relative w-full max-w-sm rounded-2xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-[#111827] p-5 shadow-2xl transition-all"
+          >
+            <h3 id="confirm-overwrite-title" className="text-sm font-semibold text-gray-900 dark:text-gray-100 mb-2">
               确认覆盖当前工作表？
             </h3>
             <p className="text-xs text-gray-500 dark:text-gray-400 mb-5 leading-relaxed">

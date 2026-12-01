@@ -8,7 +8,7 @@ interface FileDropZoneProps {
 }
 
 const FileDropZone: React.FC<FileDropZoneProps> = ({ importer }) => {
-  const { busyLabel, isDragging, pickFiles, pasteClipboard } = importer;
+  const { busyLabel, isDragging, pickFiles, pasteClipboard, cancelImport } = importer;
   const busy = busyLabel !== null;
 
   const handleClipboardPaste = useCallback(
@@ -58,15 +58,27 @@ const FileDropZone: React.FC<FileDropZoneProps> = ({ importer }) => {
       </div>
 
       <div className="flex items-center gap-2 mt-2">
-        <button
-          type="button"
-          onClick={handleClipboardPaste}
-          disabled={busy}
-          className="flex items-center gap-1.5 rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 px-3.5 py-1.5 text-xs font-medium text-gray-600 dark:text-gray-300 shadow-xs transition hover:bg-white dark:hover:bg-gray-700 hover:text-blue-600 dark:hover:text-blue-400 hover:border-blue-300 active:scale-95 disabled:opacity-50 disabled:pointer-events-none"
-        >
-          <ClipboardPaste size={14} className="text-blue-500" />
-          粘贴剪贴板数据
-        </button>
+        {busy ? (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              cancelImport();
+            }}
+            className="rounded-lg border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 px-3.5 py-1.5 text-xs font-medium text-gray-600 dark:text-gray-300 shadow-xs transition hover:border-red-300 hover:text-red-600 dark:hover:text-red-400 active:scale-95 cursor-pointer"
+          >
+            取消导入
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={handleClipboardPaste}
+            className="flex items-center gap-1.5 rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 px-3.5 py-1.5 text-xs font-medium text-gray-600 dark:text-gray-300 shadow-xs transition hover:bg-white dark:hover:bg-gray-700 hover:text-blue-600 dark:hover:text-blue-400 hover:border-blue-300 active:scale-95 cursor-pointer"
+          >
+            <ClipboardPaste size={14} className="text-blue-500" />
+            粘贴剪贴板数据
+          </button>
+        )}
       </div>
     </div>
   );

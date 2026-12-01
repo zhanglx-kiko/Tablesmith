@@ -16,6 +16,7 @@ export interface FileImportApi {
   isDragging: boolean;
   pickFiles: () => Promise<void>;
   pasteClipboard: () => Promise<void>;
+  cancelImport: () => void;
 }
 
 function isAbort(err: unknown): boolean {
@@ -118,5 +119,13 @@ export function useFileImport(): FileImportApi {
     [runImport],
   );
 
-  return { busyLabel, isDragging, pickFiles, pasteClipboard };
+  const cancelImport = useCallback(() => {
+    if (!controllerRef.current) return;
+    controllerRef.current.abort();
+    controllerRef.current = null;
+    setBusyLabel(null);
+    showToast({ type: 'info', title: '已取消导入', duration: 2500 });
+  }, [showToast]);
+
+  return { busyLabel, isDragging, pickFiles, pasteClipboard, cancelImport };
 }

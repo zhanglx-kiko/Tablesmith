@@ -7,27 +7,13 @@ import { FilterX, FunctionSquare, Maximize2, Minimize2, ZoomIn, ZoomOut } from '
 import 'ag-grid-community/styles/ag-grid.css';
 import 'ag-grid-community/styles/ag-theme-alpine.css';
 import type { SheetData } from '../types';
-import { useDataStore, getIsDark } from '../store/useDataStore';
+import { useDataStore, useIsDark } from '../store/useDataStore';
 import { compareCellsNumeric, parseNumericCell } from '../utils/numberUtils';
-import { looksNumeric } from '../services/import/cellText';
+import { isNumericColumn } from '../utils/sheetColumns';
 
 ModuleRegistry.registerModules([AllCommunityModule]);
 
 const LOCALE_TEXT: Record<string, string> = { ...AG_GRID_LOCALE_CN, resetFilter: '清空' };
-
-/** A column is numeric when most of its non-empty cells parse as numbers. */
-function isNumericColumn(rows: string[][], col: number): boolean {
-  let filled = 0;
-  let numeric = 0;
-  for (const row of rows) {
-    const v = row[col];
-    if (v === undefined || v === '') continue;
-    filled += 1;
-    if (looksNumeric(v)) numeric += 1;
-    if (filled >= 200) break;
-  }
-  return filled > 0 && numeric / filled >= 0.8;
-}
 
 /** Request to scroll to a data row (and column) and flash it; `seq` makes repeats fire. */
 export interface LocateRequest {
@@ -56,12 +42,11 @@ const DataTable: React.FC<DataTableProps> = ({ sheetData, locate, onCellDoubleCl
   const gridApiRef = useRef<GridApi | null>(null);
   /** Cell picked in the health panel, outlined until another cell is located. */
   const locatedRef = useRef<{ rowId: string; colId: string | null } | null>(null);
-  const theme = useDataStore((s) => s.theme);
   const tableZoom = useDataStore((s) => s.tableZoom);
   const setTableZoom = useDataStore((s) => s.setTableZoom);
   const valueMode = useDataStore((s) => s.valueMode);
   const setValueMode = useDataStore((s) => s.setValueMode);
-  const isDark = getIsDark(theme);
+  const isDark = useIsDark();
   /** Rows left after column filters; null when no filter is active. */
   const [filteredCount, setFilteredCount] = useState<number | null>(null);
   /** Clicked cell, shown in the formula bar (like Excel's name box + fx bar). */
@@ -221,11 +206,16 @@ const DataTable: React.FC<DataTableProps> = ({ sheetData, locate, onCellDoubleCl
     gridApiRef.current?.setFilterModel(null);
   }, []);
 
-  // A new sheet starts unfiltered, with no cell selected.
+  // A new sheet starts unfiltered, with no cell selected or located.
   useEffect(() => {
     setFilteredCount(null);
     setSelected(null);
     selectedRef.current = null;
+    locatedRef.current = null;
+    const api = gridApiRef.current;
+    if (api && api.isAnyFilterPresent()) {
+      api.setFilterModel(null);
+    }
   }, [sheetData]);
 
   // Clicking a cell shows its formula in the bar above the grid (cell focus is off, so

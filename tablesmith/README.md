@@ -30,9 +30,9 @@
    - 高性能 AG Grid 33 数据表格预览（中文界面），支持虚拟滚动、多列排序、条件筛选、多选、列宽自适应与行列状态统计；数值列右对齐、显示原始精度；筛选弹窗带搜索图标和“清空”按钮，有筛选时状态栏显示“已筛选 N / M 行”并可一键清除全部筛选
 
 2. **多格式双向互转与导出**
-   - 6 大格式双向无损互转（Excel ↔ CSV ↔ XML ↔ JSON ↔ YAML ↔ SQL）
-   - CSV 自定义分隔符（逗号、分号、Tab、竖线）
-   - SQL 自动生成 `CREATE TABLE` 建表与批量 `INSERT INTO` 语句
+   - 6 大格式双向无损互转（Excel ↔ CSV ↔ XML ↔ JSON ↔ YAML ↔ SQL），与侧边栏和全站当前选中的文件/工作表实时同步
+   - CSV 自定义分隔符（逗号、分号、Tab、竖线），JSON 支持格式化/紧凑输出切换，SQL 支持自定义表名生成 `INSERT INTO` 语句
+   - 导出自动清理文件名非法字符并避免重复后缀，已有同名文件自动递增编号防覆盖
 
 3. **数据可视化图表辅助**
    - 一键生成 **折线图、柱状图、饼图/环形图、散点图、面积图**
@@ -90,7 +90,7 @@ cd src-tauri && cargo test --lib
 cd src-tauri && cargo test --lib export_payloads -- --ignored
 ```
 
-边界样例与难点语料分别由 `scripts/generate-edge-fixtures.py`、`scripts/generate-edge-fixtures.cjs` 和 `scripts/generate-import-corpus.py` 生成。界面检查都在真实 exe 上进行：先编译 release exe，再在仓库根目录运行 `node tools/verify-import-e2e.cjs`、`node tools/verify-corpus-e2e.cjs`（23 份难点语料端到端）或 `tablesmith-verify`（P0 场景截图）。脚本使用临时 WebView2 配置目录，不会影响你本机已打开的工作台和历史记录。
+边界样例与难点语料分别由 `scripts/generate-edge-fixtures.py`、`scripts/generate-edge-fixtures.cjs` 和 `scripts/generate-import-corpus.py` 生成。界面检查都在真实 exe 上进行：先编译 release exe，再在仓库根目录运行 `node tools/verify-import-e2e.cjs`、`node tools/verify-corpus-e2e.cjs`（23 份难点语料端到端）、`node tools/verify-ergonomics-e2e.cjs`（全视图人体工学端到端）或 `tablesmith-verify`（P0 场景截图）。脚本使用临时 WebView2 配置目录，不会影响你本机已打开的工作台和历史记录。
 
 ---
 
@@ -133,6 +133,7 @@ tablesmith/
 │   ├── components/                # UI 组件
 │   │   ├── ChartPanel.tsx         # ECharts 图表构建与导出面板
 │   │   ├── DataTable.tsx          # AG Grid 数据表格
+│   │   ├── EmptyDataState.tsx     # 次级视图空状态（一键跳转导入）
 │   │   ├── ExportModal.tsx        # 人体工学直接导出弹窗（记忆上次路径/无二次确认）
 │   │   ├── FileDropZone.tsx       # 空状态的拖入 / 选择文件区域
 │   │   ├── FileTypeIcon.tsx       # 按文件类型显示图标
@@ -165,7 +166,8 @@ tablesmith/
 │   │   └── useDataStore.ts        # Zustand 全局数据状态管理
 │   ├── types/                     # TypeScript 类型定义
 │   ├── utils/
-│   │   └── numberUtils.ts         # 财务级数值解析引擎（支持货币符号、千分位、负数括号与百分比）
+│   │   ├── numberUtils.ts         # 财务级数值解析引擎（支持货币符号、千分位、负数括号与百分比）
+│   │   └── sheetColumns.ts        # 数值列识别与默认维度/度量列挑选
 │   ├── views/                     # 页面路由视图 (数据源/转换/图表/处理/报表生成)
 │   │   ├── ChartView.tsx          # 图表可视化分析视图
 │   │   ├── ConvertView.tsx        # 6 大格式双向互转视图
