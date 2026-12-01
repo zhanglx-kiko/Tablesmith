@@ -5,7 +5,7 @@ import { exactNumber } from './import/cellText';
  * Cross-file compare: match rows of two tables by key columns and report rows only in
  * the old table, only in the new one, and changed cells. Pure and read-only. Nothing is
  * silently dropped: duplicate keys and empty keys are reported, never collapsed to the
- * first match. See docs/compare.md.
+ * first match. See docs/SRS.md (FR-08) & docs/SDD.md (§4.4).
  */
 export interface CompareOptions {
   /** Columns that identify a row, present in both tables. */

@@ -18,7 +18,7 @@ import { generatePivotTable, type PivotConfig } from './pivotTableService';
  * on another with the same columns (next month's export, another region's file). Steps
  * name columns by header text; replay checks every column exists before changing
  * anything. Join/union read a second table and are not recorded (the other table is not
- * part of the recipe). See docs/recipes.md.
+ * part of the recipe). See docs/SRS.md (FR-07) & docs/SDD.md (§2.2).
  */
 export type RecipeStep =
   | { op: 'dedupe'; columns?: string[] }

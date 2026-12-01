@@ -5,7 +5,7 @@ export interface SheetData {
   rows: string[][];
   /**
    * What Excel shows for each cell, same shape as `rows`; null where it equals the raw
-   * text. Omitted when the sheet has no formatted cells (see docs/display-formats.md).
+   * text. Omitted when the sheet has no formatted cells (see docs/SRS.md FR-02 & docs/SDD.md §2.1).
    */
   display?: (string | null)[][];
   /**

@@ -28,7 +28,7 @@
 10. **需求追问与规格澄清（Requirement Grill With Docs）**：当遇到模糊、重领域或业务规则未决的需求时，遵循 [`requirement-grill-with-docs`](file:///d:/code/zhanglx-index/disktopApp/.agents/skills/requirement-grill-with-docs/SKILL.md)，通过“查现状 + 追问 + 推荐方案”将模糊需求收敛为可执行基线并沉淀至文档。
 11. **PRD 与软件设计说明书编写（PRD / Spec Writer）**：将讨论共识与代码现状整理为规范的产品规格或架构设计文档时，遵循 [`prd-spec-writer`](file:///d:/code/zhanglx-index/disktopApp/.agents/skills/prd-spec-writer/SKILL.md)。
 12. **第三方视角文档读者冷读检验（Document Reader Validation）**：在交付正式 PRD、架构方案、ADR 或阶段交接文档前，遵循 [`document-reader-validation`](file:///d:/code/zhanglx-index/disktopApp/.agents/skills/document-reader-validation/SKILL.md)，模拟完全不带历史聊天背景的“第三方独立读者”进行冷读检验，排查作者因熟悉背景而遗漏的隐含前提、步骤断层与歧义。
-13. **代码审计与文档防漂移（Code Audit & Doc Drift）**：进行阶段 Review 或更新核心功能时，遵循 [`code-audit-doc-drift`](file:///d:/code/zhanglx-index/disktopApp/.agents/skills/code-audit-doc-drift/SKILL.md)，检查实现与 [`README.md`](file:///d:/code/zhanglx-index/disktopApp/tablesmith/README.md) 及 [`PRODUCT_PLAN.md`](file:///d:/code/zhanglx-index/disktopApp/tablesmith/PRODUCT_PLAN.md) 是否保持严格一致。
+13. **代码审计与文档防漂移（Code Audit & Doc Drift）**：进行阶段 Review 或更新核心功能时，遵循 [`code-audit-doc-drift`](file:///d:/code/zhanglx-index/disktopApp/.agents/skills/code-audit-doc-drift/SKILL.md)，检查实现与 [`README.md`](file:///d:/code/zhanglx-index/disktopApp/tablesmith/README.md)、[`SRS.md`](file:///d:/code/zhanglx-index/disktopApp/tablesmith/docs/SRS.md) 及 [`SDD.md`](file:///d:/code/zhanglx-index/disktopApp/tablesmith/docs/SDD.md) 是否保持严格一致。
 14. **领域词表与架构决策记录（Domain Glossary & ADR Maintainer）**：维护业务专有名词（如工作表、数据透视表维度/度量、数据切片）并对重大不可逆技术决策编写 ADR，遵循 [`domain-glossary-adr-maintainer`](file:///d:/code/zhanglx-index/disktopApp/.agents/skills/domain-glossary-adr-maintainer/SKILL.md)。
 15. **大需求纵切片规划（Vertical Slice Planner）**：面对复杂大型功能时，遵循 [`vertical-slice-planner`](file:///d:/code/zhanglx-index/disktopApp/.agents/skills/vertical-slice-planner/SKILL.md)，按端到端可独立验证的业务路径拆解为分步切片。
 16. **UI 文案与说明去水化（Stop Slop）**：编写界面文案、提示信息或文档时，遵循 [`stop-slop`](file:///d:/code/zhanglx-index/disktopApp/.agents/skills/stop-slop/SKILL.md)，剔除机器味套话、虚假主语和空洞标语，保持自然真实的专业工程口吻。
@@ -46,7 +46,7 @@
 1. **最新现状原则**：文档只保留最新现状与真实实现，历史演进由 Git 追溯；严禁新增按日期命名的临时过程记录，不保留“曾经通过”、“旧口径作废”之类的历史冗余叙述。
 2. **改动必验证**：修改代码后必须在对应目录下运行与改动相关的类型检查、编译或构建验证（前端运行 `npm run build`，Rust 后端运行 `cargo check` 等），并在最终回复中明确列出执行命令和输出结果。
 3. **高风险改动前滚修复**：对于核心数据转换引擎、Tauri IPC 接口、文件读写权限（Capabilities）、CI/CD 自动化打包流水线等改动，必须确保方案闭环，测试阶段实行前滚修复，不回退未经验证的旧版本。
-4. **文档与代码一致**：当代码实现变更时，必须同步更新 [`README.md`](file:///d:/code/zhanglx-index/disktopApp/tablesmith/README.md) 和 [`PRODUCT_PLAN.md`](file:///d:/code/zhanglx-index/disktopApp/tablesmith/PRODUCT_PLAN.md)，确保架构说明、文件结构与接口描述保持严格一致。
+4. **文档与代码一致**：当代码实现变更时，必须同步更新 [`README.md`](file:///d:/code/zhanglx-index/disktopApp/tablesmith/README.md)、[`SRS.md`](file:///d:/code/zhanglx-index/disktopApp/tablesmith/docs/SRS.md) 和 [`SDD.md`](file:///d:/code/zhanglx-index/disktopApp/tablesmith/docs/SDD.md)，确保需求基线、架构说明、文件结构与接口契约保持严格一致。
 5. **体验三角兼顾原则与 AI 友好度准则（User, Dev & AI-First Experience）**：
    - **用户体验（User Experience）**：操作直观、无假死卡顿、错误提示清晰且附带指引、交互符合系统原生习惯；
    - **开发体验（Developer Experience）**：代码可维护、分层明确、类型严密、无无谓的过度抽象与过度封装；
@@ -214,7 +214,7 @@
 
 ## 10. 工业级前端交付防错与视觉回归测试体系（阿里 / 字节 / 腾讯大厂基准）
 
-遵循 **阿里 Ant Design / 字节跳动 Semi Design / 腾讯 TDesign** 工业级前端研发与视觉回归测试体系，建立严格的前端交付防错与自检机制（详细标准见 [`BROWSER_ACCEPTANCE_SPEC.md`](file:///d:/code/zhanglx-index/disktopApp/BROWSER_ACCEPTANCE_SPEC.md)）：
+遵循 **阿里 Ant Design / 字节跳动 Semi Design / 腾讯 TDesign** 工业级前端研发与视觉回归测试体系，建立严格的前端交付防错与自检机制（详细标准见 [`SRS.md`](file:///d:/code/zhanglx-index/disktopApp/tablesmith/docs/SRS.md) `NFR-03` 与 [`SDD.md`](file:///d:/code/zhanglx-index/disktopApp/tablesmith/docs/SDD.md) `§5.3`）：
 
 1. **零假设与前置自检原则（Shift-Left & Zero-Assumption）**：
    - **严禁凭感觉交付，严禁把半成品丢给用户审查**。涉及界面布局、配色、组件间距、文本排版或图表渲染改动后，Agent 必须先编译 release exe（`npx tauri build --no-bundle`），再用 Puppeteer 通过 WebView2 调试端口连接真实应用生成截图并亲自执行像素级自检。

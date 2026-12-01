@@ -4,7 +4,7 @@ import { looksDate, looksNumeric } from './import/cellText';
 /**
  * Data health check: a read-only scan of one sheet. It never changes a value; every
  * finding names the rows (0-based data row index) and column it is about so the user
- * can look at them. See docs/health-check.md for the rules.
+ * can look at them. See docs/SRS.md (FR-03) for the rules.
  */
 export type HealthKind =
   | 'duplicateRow'

@@ -6,7 +6,7 @@
 // What must match exactly: sheet names, headers, row count and every raw value. Raw values
 // feed every calculation, so a reader-dependent raw value would change results.
 // What may differ: display text, only where SheetJS lacks the cell's format code (zh-CN
-// built-in ids 27-36 / 50-58 in some containers, see docs/display-formats.md).
+// built-in ids 27-36 / 50-58 in some containers, see docs/SRS.md (FR-01) & docs/SDD.md (§4.1)).
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';

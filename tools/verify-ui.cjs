@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// P0 visual walkthrough of the desktop app (BROWSER_ACCEPTANCE_SPEC.md §三).
+// P0 visual walkthrough of the desktop app (tablesmith/docs/SDD.md §5.3 & SRS.md NFR-03).
 // Usage: tablesmith-verify [outputDir]   (needs a release build: npx tauri build --no-bundle)
 const fs = require('fs');
 const path = require('path');

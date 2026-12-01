@@ -1,5 +1,5 @@
 // Cell-by-cell comparison of formatNumber against real desktop Excel (zh-CN). The
-// references come from scripts/excel-reference.ps1; see docs/display-formats.md.
+// references come from scripts/excel-reference.ps1; see docs/SRS.md (FR-01/FR-02).
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
