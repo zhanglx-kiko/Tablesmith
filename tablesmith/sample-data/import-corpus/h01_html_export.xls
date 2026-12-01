@@ -1,0 +1,7 @@
+<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel">
+<head><meta charset="utf-8"><style>.t{mso-number-format:"\@";}</style></head><body>
+<table border="1">
+<tr><th>订单号</th><th>客户</th><th>金额</th></tr>
+<tr><td class="t">000123</td><td>上海&nbsp;门店</td><td>1,200.50</td></tr>
+<tr><td class="t">000124</td><td>A&amp;B</td><td>88</td></tr>
+</table></body></html>

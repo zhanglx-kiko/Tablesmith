@@ -48,6 +48,12 @@ export interface RawWorkbook {
    * read them from the file bytes with `attachSheetJsFormulas`.
    */
   formulasPending?: boolean;
+  /**
+   * The workbook asks Excel to recalculate every formula when it opens
+   * (`<calcPr fullCalcOnLoad="1">`, written by libraries such as xlsxwriter that store 0
+   * or nothing as each result): the stored results may not be what Excel shows.
+   */
+  recalcOnOpen?: boolean;
 }
 
 /** User-facing import failure; `message` is shown as-is in the UI. */

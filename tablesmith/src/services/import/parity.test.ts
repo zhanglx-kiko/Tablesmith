@@ -15,7 +15,7 @@ import { ImportError, parseDesktopPayload, parseFileBytes, type ReadFileResponse
 import { serialToText } from './numberFormat';
 
 const PAYLOADS = join(__dirname, '../../../src-tauri/target/import-payloads');
-const SOURCES = [join(__dirname, '../../../sample-data/edge-cases'), 'D:/tmp/excel'];
+const SOURCES = [join(__dirname, '../../../sample-data/edge-cases'), join(__dirname, '../../../sample-data/import-corpus'), 'D:/tmp/excel'];
 
 type Snapshot = { ok: ReadFileResponse } | { err: string };
 

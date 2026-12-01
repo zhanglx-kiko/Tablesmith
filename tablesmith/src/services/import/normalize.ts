@@ -466,6 +466,12 @@ export function normalizeWorkbook(workbook: RawWorkbook, spreadsheet: boolean): 
 
   if (hidden.length > 0) notices.push(`包含隐藏工作表：${hidden.join('、')}`);
   if (skipped.length > 0) notices.push(`已跳过空白工作表：${skipped.join('、')}`);
+  const hasFormulas = workbook.sheets.some((s) => s.formulas.length > 0);
+  if (workbook.recalcOnOpen && hasFormulas && uncached === 0) {
+    notices.push(
+      '该文件要求 Excel 打开时重新计算全部公式，文件里保存的公式结果可能不是 Excel 显示的数值（程序生成的文件常保存为 0）。在 Excel 中打开并保存一次后重新导入即可。',
+    );
+  }
   if (uncached > 0) {
     notices.push(
       `${uncached} 个公式单元格没有保存计算结果，显示为空。在 Excel 中打开并保存一次后重新导入即可显示数值。`,

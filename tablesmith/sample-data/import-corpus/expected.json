@@ -1,0 +1,621 @@
+{
+ "c01_sep_hint.csv": {
+  "sheets": [
+   {
+    "name": "Sheet1",
+    "headers": [
+     "artikel",
+     "menge",
+     "preis"
+    ],
+    "rows": [
+     [
+      "Schraube M4",
+      "1200",
+      "0,05"
+     ],
+     [
+      "Mutter; verzinkt",
+      "300",
+      "0,12"
+     ]
+    ]
+   }
+  ]
+ },
+ "c02_mixed_line_ends.csv": {
+  "sheets": [
+   {
+    "name": "Sheet1",
+    "headers": [
+     "id",
+     "note"
+    ],
+    "rows": [
+     [
+      "1",
+      "a"
+     ],
+     [
+      "2",
+      "b"
+     ],
+     [
+      "3",
+      "x\r\ny"
+     ],
+     [
+      "4",
+      "d"
+     ]
+    ]
+   }
+  ]
+ },
+ "c03_text_formulas.csv": {
+  "sheets": [
+   {
+    "name": "Sheet1",
+    "headers": [
+     "code",
+     "name",
+     "qty"
+    ],
+    "rows": [
+     [
+      "00123",
+      "A\"B",
+      "5"
+     ],
+     [
+      "0042",
+      "Plain",
+      "=2+3"
+     ]
+    ],
+    "formulas": [
+     [
+      "\"00123\"",
+      "\"A\"\"B\"",
+      null
+     ],
+     [
+      "\"0042\"",
+      null,
+      null
+     ]
+    ]
+   }
+  ]
+ },
+ "c04_title_line.csv": {
+  "sheets": [
+   {
+    "name": "Sheet1",
+    "headers": [
+     "门店",
+     "金额"
+    ],
+    "rows": [
+     [
+      "徐汇店",
+      "1200.50"
+     ],
+     [
+      "静安店",
+      "980"
+     ]
+    ]
+   }
+  ]
+ },
+ "c05_excel_utf8_export.csv": {
+  "sheets": [
+   {
+    "name": "Sheet1",
+    "headers": [
+     "客户",
+     "地址",
+     "备注"
+    ],
+    "rows": [
+     [
+      "王 \"小\" 明",
+      "上海市\n徐汇区",
+      "😀👍🏽"
+     ],
+     [
+      "𠮷野家",
+      "",
+      ""
+     ]
+    ]
+   }
+  ]
+ },
+ "c06_gb18030.csv": {
+  "sheets": [
+   {
+    "name": "Sheet1",
+    "headers": [
+     "姓名",
+     "城市"
+    ],
+    "rows": [
+     [
+      "𠮷田",
+      "廣州"
+     ],
+     [
+      "张三",
+      "北京"
+     ]
+    ]
+   }
+  ],
+  "notices_include": [
+   "GB18030"
+  ]
+ },
+ "c07_excel_unicode_text.txt": {
+  "sheets": [
+   {
+    "name": "Sheet1",
+    "headers": [
+     "编号",
+     "名称"
+    ],
+    "rows": [
+     [
+      "001",
+      "苹果"
+     ],
+     [
+      "002",
+      "香蕉"
+     ]
+    ]
+   }
+  ],
+  "notices_include": [
+   "UTF-16LE"
+  ]
+ },
+ "c08_identifiers.csv": {
+  "sheets": [
+   {
+    "name": "Sheet1",
+    "headers": [
+     "id_card",
+     "order_no",
+     "zip",
+     "sci",
+     "price",
+     "neg_zero",
+     "spaced"
+    ],
+    "rows": [
+     [
+      "110105199001011234",
+      "20241031000000000001",
+      "00501",
+      "1E5",
+      "1.50",
+      "-0",
+      " 12 "
+     ],
+     [
+      "11010519900101123X",
+      "20241031000000000002",
+      "02134",
+      "2e-3",
+      "10.00",
+      "0",
+      "7"
+     ]
+    ]
+   }
+  ]
+ },
+ "j01_number_text.json": {
+  "sheets": [
+   {
+    "name": "Sheet1",
+    "headers": [
+     "id",
+     "big",
+     "price",
+     "huge",
+     "neg",
+     "exp",
+     "ok",
+     "flag",
+     "none"
+    ],
+    "rows": [
+     [
+      "12345678901234567890",
+      "9007199254740993",
+      "1.50",
+      "1e400",
+      "-0",
+      "2.5E-7",
+      "42",
+      "true",
+      ""
+     ],
+     [
+      "1",
+      "2",
+      "3",
+      "4",
+      "5",
+      "6",
+      "7",
+      "false",
+      "x"
+     ]
+    ]
+   }
+  ]
+ },
+ "j02_dotted_key_collision.json": {
+  "sheets": [
+   {
+    "name": "Sheet1",
+    "headers": [
+     "a.b",
+     "a.b_2",
+     "c"
+    ],
+    "rows": [
+     [
+      "literal",
+      "nested",
+      "1"
+     ]
+    ]
+   }
+  ]
+ },
+ "j03_api_envelope.json": {
+  "sheets": [
+   {
+    "name": "list",
+    "headers": [
+     "orderId",
+     "amount",
+     "buyer.name",
+     "buyer.level",
+     "tags"
+    ],
+    "rows": [
+     [
+      "0012",
+      "99.9",
+      "李雷",
+      "VIP",
+      "新客, 直播"
+     ],
+     [
+      "0013",
+      "5",
+      "韩梅梅",
+      "",
+      ""
+     ]
+    ]
+   },
+   {
+    "name": "元信息",
+    "headers": [
+     "字段",
+     "值"
+    ],
+    "rows": [
+     [
+      "code",
+      "0"
+     ],
+     [
+      "msg",
+      "ok"
+     ],
+     [
+      "data.total",
+      "2"
+     ]
+    ]
+   }
+  ]
+ },
+ "j04_events.jsonl": {
+  "sheets": [
+   {
+    "name": "Sheet1",
+    "headers": [
+     "t",
+     "v"
+    ],
+    "rows": [
+     [
+      "2024-10-01T08:00:00Z",
+      "1.0"
+     ],
+     [
+      "2024-10-01T08:05:00Z",
+      "2"
+     ]
+    ]
+   }
+  ]
+ },
+ "j05_deep_nesting.json": {
+  "error_include": "嵌套超过"
+ },
+ "y01_scalars.yaml": {
+  "sheets": [
+   {
+    "name": "items",
+    "headers": [
+     "region",
+     "active",
+     "sku",
+     "zip",
+     "date",
+     "at",
+     "price",
+     "limit",
+     "count",
+     "note",
+     "quoted",
+     "text"
+    ],
+    "rows": [
+     [
+      "华东",
+      "yes",
+      "0x1F",
+      "01234",
+      "2024-01-31",
+      "2024-01-31 10:20:30",
+      "1.10",
+      ".inf",
+      "1_000",
+      "",
+      "~",
+      "第一行\n第二行\n"
+     ],
+     [
+      "华南",
+      "no",
+      "0x20",
+      "02134",
+      "2024-02-29",
+      "",
+      "2",
+      "10",
+      "3",
+      "",
+      "x",
+      "y"
+     ]
+    ]
+   },
+   {
+    "name": "元信息",
+    "headers": [
+     "字段",
+     "值"
+    ],
+    "rows": [
+     [
+      "defaults.region",
+      "华东"
+     ],
+     [
+      "defaults.active",
+      "yes"
+     ]
+    ]
+   }
+  ]
+ },
+ "y02_alias_bomb.yaml": {
+  "error_include": "别名"
+ },
+ "x01_char_refs.xml": {
+  "sheets": [
+   {
+    "name": "order",
+    "headers": [
+     "id",
+     "seller",
+     "name",
+     "memo"
+    ],
+    "rows": [
+     [
+      "一",
+      "表匠有限公司",
+      "中文",
+      "a < b & c"
+     ],
+     [
+      "2",
+      "x",
+      "A&B <C>",
+      "😀"
+     ]
+    ]
+   }
+  ]
+ },
+ "x02_external_entity.xml": {
+  "error_include": "XML"
+ },
+ "x03_spreadsheetml_2003.xml": {
+  "sheets": [
+   {
+    "name": "报表",
+    "headers": [
+     "编号",
+     "金额"
+    ],
+    "rows": [
+     [
+      "00123",
+      "1234.5"
+     ],
+     [
+      "00124",
+      "0.1"
+     ]
+    ]
+   }
+  ]
+ },
+ "h01_html_export.xls": {
+  "sheets": [
+   {
+    "name": "Sheet1",
+    "headers": [
+     "订单号",
+     "客户",
+     "金额"
+    ],
+    "rows": [
+     [
+      "000123",
+      "上海 门店",
+      "1,200.50"
+     ],
+     [
+      "000124",
+      "A&B",
+      "88"
+     ]
+    ]
+   }
+  ]
+ },
+ "s01_no_cell_refs.xlsx": {
+  "sheets": [
+   {
+    "name": "数据",
+    "headers": [
+     "编号",
+     "数量",
+     "备注"
+    ],
+    "rows": [
+     [
+      "A01",
+      "3",
+      " 前后空格 "
+     ],
+     [
+      "A02",
+      "0.1",
+      "TRUE"
+     ]
+    ]
+   }
+  ]
+ },
+ "s02_rich_and_phonetic.xlsx": {
+  "sheets": [
+   {
+    "name": "数据",
+    "headers": [
+     "都市",
+     "说明"
+    ],
+    "rows": [
+     [
+      "東京",
+      "粗体 普通"
+     ]
+    ]
+   }
+  ]
+ },
+ "s03_xlsxwriter_formulas.xlsx": {
+  "sheets": [
+   {
+    "name": "明细",
+    "headers": [
+     "单价",
+     "数量",
+     "金额"
+    ],
+    "rows": [
+     [
+      "2",
+      "3",
+      "0"
+     ],
+     [
+      "4",
+      "5",
+      "0"
+     ]
+    ],
+    "formulas": [
+     [
+      null,
+      null,
+      "A2*B2"
+     ],
+     [
+      null,
+      null,
+      "A3*B3"
+     ]
+    ]
+   }
+  ],
+  "notices_include": [
+   "重新计算"
+  ]
+ },
+ "s04_openpyxl_formulas.xlsx": {
+  "sheets": [
+   {
+    "name": "明细",
+    "headers": [
+     "单价",
+     "数量",
+     "金额"
+    ],
+    "rows": [
+     [
+      "2",
+      "3",
+      ""
+     ],
+     [
+      "4",
+      "5",
+      ""
+     ]
+    ],
+    "formulas": [
+     [
+      null,
+      null,
+      "A2*B2"
+     ],
+     [
+      null,
+      null,
+      "A3*B3"
+     ]
+    ]
+   }
+  ],
+  "notices_include": [
+   "2 个公式单元格没有保存计算结果"
+  ]
+ }
+}

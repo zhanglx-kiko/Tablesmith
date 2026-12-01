@@ -1,0 +1,3 @@
+<?xml version="1.0"?>
+<!DOCTYPE r [<!ENTITY x SYSTEM "file:///C:/Windows/win.ini">]>
+<rows><row><v>&x;</v></row><row><v>2</v></row></rows>

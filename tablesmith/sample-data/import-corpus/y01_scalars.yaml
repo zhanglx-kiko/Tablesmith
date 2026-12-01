@@ -1,0 +1,29 @@
+defaults: &d
+  region: 华东
+  active: yes
+items:
+  - <<: *d
+    sku: 0x1F
+    zip: 01234
+    date: 2024-01-31
+    at: 2024-01-31 10:20:30
+    price: 1.10
+    limit: .inf
+    count: 1_000
+    note: ~
+    quoted: "~"
+    text: |
+      第一行
+      第二行
+  - region: 华南
+    active: no
+    sku: "0x20"
+    zip: "02134"
+    date: 2024-02-29
+    at: ""
+    price: 2
+    limit: 10
+    count: 3
+    note: null
+    quoted: x
+    text: y

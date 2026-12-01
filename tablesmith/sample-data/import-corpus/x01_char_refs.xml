@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE orders [<!ENTITY co "表匠有限公司">]>
+<ns:orders xmlns:ns="urn:x">
+  <ns:order id="&#x4E00;" seller="&co;"><ns:name>&#20013;&#25991;</ns:name><ns:memo><![CDATA[a < b & c]]></ns:memo></ns:order>
+  <ns:order id="2" seller="x"><ns:name>A&amp;B &lt;C&gt;</ns:name><ns:memo>&#x1F600;</ns:memo></ns:order>
+</ns:orders>

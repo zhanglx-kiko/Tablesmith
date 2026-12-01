@@ -59,8 +59,23 @@ export function parseXmlTree(text: string): XmlElement {
     ignoreDeclaration: true,
     ignorePiTags: true,
     commentPropName: false,
+    // Numeric character references (&#20013; &#x4E2D;) are plain text in XML; Java and .NET
+    // writers use them for every non-ASCII character.
+    htmlEntities: true,
   });
-  const roots = toElements(parser.parse(text));
+  let parsed: unknown;
+  try {
+    parsed = parser.parse(text);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    if (/external entit/i.test(message)) {
+      throw new ImportError(
+        'XML 引用了外部实体（另一个文件或网址的内容），出于安全考虑不读取。请去掉 DOCTYPE 中的 SYSTEM / PUBLIC 实体后重试',
+      );
+    }
+    throw new ImportError(`XML 格式错误：${message}`);
+  }
+  const roots = toElements(parsed);
   if (roots.length === 0) throw new ImportError('XML 文件中没有元素');
   return roots[0];
 }

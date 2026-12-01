@@ -58,6 +58,21 @@ function isOle(bytes: Uint8Array): boolean {
   return [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1].every((b, i) => bytes[i] === b);
 }
 
+/** An HTML table ("导出 Excel" from web systems), as opposed to Excel 2003 XML. */
+function isHtmlTable(text: string): boolean {
+  return /<table[\s>]/.test(text.slice(0, 2048).toLowerCase());
+}
+
+/**
+ * Read a SpreadsheetML / HTML table text with SheetJS. HTML cells stay the text on the
+ * page; `&nbsp;` stays a non-breaking space (SheetJS would make it a plain space).
+ */
+function readSheetJsText(body: string): RawWorkbook {
+  const html = isHtmlTable(body);
+  const text = html ? body.replace(/&nbsp;/gi, ' ') : body;
+  return readWorkbookWithSheetJs(new TextEncoder().encode(text), { textCells: html });
+}
+
 function looksLikeSheetJsText(text: string): boolean {
   const head = text.slice(0, 2048).toLowerCase();
   return (
@@ -91,7 +106,7 @@ export function parseText(fileName: string, text: string, encoding: string): Imp
 
   if (looksLikeSheetJsText(body) && (SPREADSHEET_EXTENSIONS as readonly string[]).includes(ext)) {
     notices.push('该文件实际是网页 / XML 表格格式，已按表格读取');
-    return fromWorkbook(fileName, ext, readWorkbookWithSheetJs(new TextEncoder().encode(body)), notices);
+    return fromWorkbook(fileName, ext, readSheetJsText(body), notices);
   }
 
   switch (ext) {
@@ -106,9 +121,7 @@ export function parseText(fileName: string, text: string, encoding: string): Imp
     case 'xsd':
       return finish(fileName, ext, xsdToSheets(body), notices);
     case 'xml':
-      if (looksLikeSheetJsText(body)) {
-        return fromWorkbook(fileName, ext, readWorkbookWithSheetJs(new TextEncoder().encode(body)), notices);
-      }
+      if (looksLikeSheetJsText(body)) return fromWorkbook(fileName, ext, readSheetJsText(body), notices);
       return finish(fileName, ext, xmlToSheets(body), notices);
     case 'tsv':
       return fromWorkbook(fileName, ext, readDelimited(body, SINGLE_SHEET_NAME, '\t'), notices);

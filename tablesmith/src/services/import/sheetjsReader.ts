@@ -155,11 +155,15 @@ function describeSheetJsError(err: unknown): ImportError {
   return new ImportError(`无法识别的表格文件：${message}`);
 }
 
-/** Read any SheetJS-supported container (xlsx/xlsm/xlsb/xls/ods, SpreadsheetML, HTML tables). */
-export function readWorkbookWithSheetJs(bytes: Uint8Array): RawWorkbook {
+/**
+ * Read any SheetJS-supported container (xlsx/xlsm/xlsb/xls/ods, SpreadsheetML, HTML tables).
+ * `textCells`: keep every cell as the text in the file (HTML tables, which have no cell
+ * types; SheetJS would otherwise turn 000123 into 123 and "1,200.50" into 1200.5).
+ */
+export function readWorkbookWithSheetJs(bytes: Uint8Array, { textCells = false }: { textCells?: boolean } = {}): RawWorkbook {
   let wb: XLSX.WorkBook;
   try {
-    wb = XLSX.read(bytes, { type: 'array', dense: true, cellNF: true, cellDates: false, sheetStubs: true, cellFormula: true });
+    wb = XLSX.read(bytes, { type: 'array', dense: true, cellNF: true, cellDates: false, sheetStubs: true, cellFormula: true, raw: textCells });
   } catch (err) {
     throw describeSheetJsError(err);
   }
@@ -189,7 +193,10 @@ export function readWorkbookWithSheetJs(bytes: Uint8Array): RawWorkbook {
     // file, so these cells keep their stored number.
     notices.push(`${unknownFormats} 个单元格使用了本工具无法识别的 Excel 内置格式，按存储的数值显示`);
   }
-  return { sheets, notices, date1904 };
+  // SheetJS reads <calcPr> into Workbook.CalcPr (attribute values as text); not in its typings.
+  const calc = (wb.Workbook as unknown as { CalcPr?: Record<string, unknown> } | undefined)?.CalcPr;
+  const recalcOnOpen = calc?.fullCalcOnLoad === '1' || calc?.fullCalcOnLoad === 'true';
+  return { sheets, notices, date1904, recalcOnOpen };
 }
 
 /**

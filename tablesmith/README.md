@@ -11,10 +11,10 @@
    - **统一导入管线**：Rust 读取文件（calamine 读表格单元格，文本做编码识别）；calamine 读不了的工作簿（xlsb、ods、部分 xls）改由 SheetJS 读取。两种读取方式都输出同一种原始单元格网格，再交给同一个 TypeScript 规整器生成表格（有逐文件对比测试保证两者一致）。解析在 Web Worker 中进行，大文件不卡界面
    - **表头识别**：跳过报表大标题和空行，按“文字/日期多、数字少”定位真实表头；合并单元格的多级表头拼成 `上半年 / Q1`；纵向合并的单元格向下填充；首行就是数字的表按无表头处理，列名为 `列A`、`列B`；月份表头显示为 `2024-01`
    - **一表多块**：同一工作表中用空行和小标题隔开的多个表格拆成独立工作表（如 `Summary · Monthly trend`）；表头上方的说明行、表尾的“数据来源”类备注不进入数据，并在导入提示中列出
-   - **单元格值**：数值保留原始精度（15 位有效数字，`0.1+0.2` 显示为 `0.3`，不做货币/千分位格式化）；日期、时间、日期时间分别输出 `2024-01-31`、`13:45:00`、`2024-02-01 09:30:15`；公式取缓存结果，没有缓存结果的公式会提示数量；公式本身也一并导入，公式单元格带绿色角标，悬停或单击在公式栏查看（详见 [docs/formulas.md](docs/formulas.md)）；隐藏工作表照常导入并提示，空白工作表跳过
-   - **文本编码与分隔符**：识别 UTF-8（含 BOM）、UTF-16 LE/BE（含无 BOM）、XML 声明的编码，其余按 GB18030（兼容 GBK/GB2312）读取；CSV 自动识别逗号、分号、Tab、竖线，正确处理引号内的分隔符和换行；行长度不齐时自动补齐
-   - **JSON / YAML**：顶层数组直接成表；`{ "data": { "items": [...] } }` 这类包装结构会找出每个对象数组各成一表，其余标量字段放进 `元信息` 表；嵌套对象展开为 `address.city` 列；支持 JSON Lines 和多文档 YAML；语法错误会给出行列位置
-   - **XML / XSD**：保持源文件中的列顺序；每种重复出现的元素各成一表，只出现一次的元素和根属性进入 `元信息`；去掉命名空间前缀；子元素属性记为 `Total@currency`；XSD 结构化为元素、属性、类型、约束、元信息 5 张表
+   - **单元格值**：数值保留原始完整双精度（不做货币/千分位改写）；日期、时间、日期时间分别输出 `2024-01-31`、`13:45:00`、`2024-02-01 09:30:15`；公式取缓存结果，没有缓存结果或标记了打开时重算（`fullCalcOnLoad`）的工作簿会提示；公式本身也一并导入，公式单元格带绿色角标，悬停或单击在公式栏查看（详见 [docs/formulas.md](docs/formulas.md)）；隐藏工作表照常导入并提示，空白工作表跳过
+   - **文本编码与分隔符**：识别 UTF-8（含 BOM）、UTF-16 LE/BE（含无 BOM）、XML 声明的编码，其余按 GB18030（兼容 GBK/GB2312）读取；CSV 支持 `sep=` 首行分隔符提示、自动识别逗号/分号/Tab/竖线、统一处理混合换行符（CRLF/LF/CR），保留引号内分隔符与换行，将 `="00123"` 类防丢零公式转为原文本并保留公式栏展示；网页导出的 HTML `.xls` 按原文本读取（保留前导零与不间断空格）；行长度不齐时自动补齐
+   - **JSON / YAML**：顶层数组直接成表；`{ "data": { "items": [...] } }` 这类包装结构会找出每个对象数组各成一表，其余标量字段放进 `元信息` 表；嵌套对象展开为 `address.city` 列（字面点号键与嵌套路径键共存不覆盖）；手写 JSON 解析器保留超长整数、尾随零和科学计数法原文，超过 512 层深度嵌套直接拦截报错；YAML 按 failsafe 模式保留标量原文（不误改前导零邮编、十六进制编码、日期等）并拦截别名展开炸弹；支持 JSON Lines 和多文档 YAML；语法错误会给出行列位置
+   - **XML / XSD**：保持源文件中的列顺序；解码数字字符引用（如 `&#20013;` / `&#x4E2D;`）并出于安全拒绝外部实体（XXE）；每种重复出现的元素各成一表，只出现一次的元素和根属性进入 `元信息`；去掉命名空间前缀；子元素属性记为 `Total@currency`；XSD 结构化为元素、属性、类型、约束、元信息 5 张表
    - **重复列名**自动编号为 `金额_2`；空列自动去除；加密工作簿、不支持的类型、空文件、语法错误都会显示具体原因，批量导入时单个失败不影响其他文件
    - **原始值红线**：导入不改变任何存储值（数字保留完整双精度、文本保留前导零与长编号），逐格对照桌面 Excel 验证。
    - **Excel 格式显示**：表格默认按单元格的 Excel 数字格式显示（`$28,975,558`、`61.4%`、`2024年1月31日`），底部可切换「Excel 格式 / 原始值」，悬停查看另一种值；排序、数值筛选、计算与默认导出按原始值，导出时可选导出 Excel 显示的文字。详见 [docs/display-formats.md](docs/display-formats.md)。
@@ -75,12 +75,12 @@ npm run tauri dev
 npx tauri build --no-bundle
 ```
 
-`npm run dev` 只为 `tauri dev` 提供前端页面，单独在浏览器里打开不能使用（没有 Rust 读写文件能力）。`sample-data/` 下有示例文件：`multi_sheet_demo.xlsx`、`sales_report.csv`、`department_stats.xml`、`saas_products.json`，`edge-cases/` 为导入边界样例。
+`npm run dev` 只为 `tauri dev` 提供前端页面，单独在浏览器里打开不能使用（没有 Rust 读写文件能力）。`sample-data/` 下有示例文件：`multi_sheet_demo.xlsx`、`sales_report.csv`、`department_stats.xml`、`saas_products.json`，`edge-cases/` 为导入边界样例，`import-corpus/` 为 23 份真实难点格式语料集。
 
 ### 测试
 
 ```bash
-# 导入管线单元测试（含 sample-data/edge-cases 与 D:/tmp/excel 真实文件）
+# 全量单元测试（含 sample-data/edge-cases、sample-data/import-corpus 与 D:/tmp/excel 真实文件）
 npm test
 
 # Rust 读取层测试
@@ -90,7 +90,7 @@ cd src-tauri && cargo test --lib
 cd src-tauri && cargo test --lib export_payloads -- --ignored
 ```
 
-边界样例由 `scripts/generate-edge-fixtures.py`（需要 openpyxl）和 `scripts/generate-edge-fixtures.cjs` 生成到 `sample-data/edge-cases/`。界面检查都在真实 exe 上进行：先编译 release exe，再在仓库根目录运行 `node tools/verify-import-e2e.cjs`（导入端到端）或 `tablesmith-verify`（P0 场景截图）。脚本使用临时 WebView2 配置目录，不会影响你本机已打开的工作台和历史记录。
+边界样例与难点语料分别由 `scripts/generate-edge-fixtures.py`、`scripts/generate-edge-fixtures.cjs` 和 `scripts/generate-import-corpus.py` 生成。界面检查都在真实 exe 上进行：先编译 release exe，再在仓库根目录运行 `node tools/verify-import-e2e.cjs`、`node tools/verify-corpus-e2e.cjs`（23 份难点语料端到端）或 `tablesmith-verify`（P0 场景截图）。脚本使用临时 WebView2 配置目录，不会影响你本机已打开的工作台和历史记录。
 
 ---
 
@@ -149,8 +149,9 @@ tablesmith/
 │   │   │   ├── normalize.ts       # 表头识别、合并单元格、一表多块拆分、去空列
 │   │   │   ├── sheetjsReader.ts   # SheetJS 读取（calamine 读不了的工作簿）
 │   │   │   ├── decode.ts          # 文本编码识别
-│   │   │   ├── delimited.ts       # CSV / TSV / 分隔符文本
-│   │   │   ├── structured.ts      # JSON / JSONL / YAML
+│   │   │   ├── delimited.ts       # CSV / TSV / 分隔符文本（sep=、混合换行、="…" 文本公式）
+│   │   │   ├── jsonText.ts        # 保留数字原文与键顺序的 JSON 解析器（含深嵌套上限保护）
+│   │   │   ├── structured.ts      # JSON / JSONL / YAML（failsafe 标量保真与别名炸弹保护）
 │   │   │   ├── xml.ts / xsd.ts    # XML 与 XSD
 │   │   │   ├── client.ts          # Web Worker 调用与取消
 │   │   │   └── import.worker.ts   # 后台解析线程
@@ -184,8 +185,8 @@ tablesmith/
 │   ├── Cargo.toml                 # Rust 依赖声明 (calamine, chrono, encoding_rs)
 │   └── tauri.conf.json            # Tauri 应用配置
 │
-├── sample-data/                   # 示例数据；edge-cases/ 为导入边界样例
-├── scripts/                       # 边界样例生成脚本
+├── sample-data/                   # 示例数据；edge-cases/ 与 import-corpus/ 为边界与难点语料
+├── scripts/                       # 边界样例、导入语料与 Excel 对照生成脚本
 ├── package.json                   # 前端依赖与构建脚本
 └── vite.config.ts                 # Vite 构建配置
 ```

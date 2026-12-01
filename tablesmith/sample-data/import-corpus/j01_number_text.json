@@ -1,0 +1,2 @@
+[{"id": 12345678901234567890, "big": 9007199254740993, "price": 1.50, "huge": 1e400, "neg": -0, "exp": 2.5E-7, "ok": 42, "flag": true, "none": null},
+ {"id": 1, "big": 2, "price": 3, "huge": 4, "neg": 5, "exp": 6, "ok": 7, "flag": false, "none": "x"}]

@@ -22,6 +22,9 @@ pub struct WorkbookFormats {
     pub sheets: HashMap<String, SheetFormats>,
     /// Serial 0 is 1904-01-01 instead of 1900-01-00 (Mac workbooks).
     pub date1904: bool,
+    /// `<calcPr fullCalcOnLoad="1">`: Excel recalculates every formula on open, so the
+    /// stored results may be placeholders (xlsxwriter writes 0).
+    pub recalc_on_open: bool,
 }
 
 /// Format table and per-cell indexes for one sheet, in absolute sheet coordinates.
@@ -314,19 +317,22 @@ fn sheet_cell_styles(xml: &str, xfs: &[String], shared: &[(String, String)]) -> 
     formats
 }
 
-fn xlsx_date1904<R: Read + Seek>(zip: &mut ZipArchive<R>) -> bool {
+/// `(date1904, recalc_on_open)` from `<workbookPr date1904>` and `<calcPr fullCalcOnLoad>`.
+fn xlsx_workbook_flags<R: Read + Seek>(zip: &mut ZipArchive<R>) -> (bool, bool) {
     let Some(xml) = read_part(zip, "xl/workbook.xml") else {
-        return false;
+        return (false, false);
     };
+    let truthy = |v: Option<String>| matches!(v.as_deref(), Some("1" | "true"));
+    let (mut date1904, mut recalc) = (false, false);
     let mut reader = Reader::from_str(&xml);
     loop {
         match reader.read_event() {
-            Ok(Event::Start(e)) | Ok(Event::Empty(e))
-                if e.local_name().as_ref() == b"workbookPr" =>
-            {
-                return matches!(attr(&e, b"date1904").as_deref(), Some("1" | "true"));
-            }
-            Ok(Event::Eof) | Err(_) => return false,
+            Ok(Event::Start(e)) | Ok(Event::Empty(e)) => match e.local_name().as_ref() {
+                b"workbookPr" => date1904 = truthy(attr(&e, b"date1904")),
+                b"calcPr" => recalc = truthy(attr(&e, b"fullCalcOnLoad")),
+                _ => {}
+            },
+            Ok(Event::Eof) | Err(_) => return (date1904, recalc),
             _ => {}
         }
     }
@@ -338,9 +344,10 @@ pub fn read_xlsx_formats<R: Read + Seek>(reader: R) -> WorkbookFormats {
     let Ok(mut zip) = ZipArchive::new(reader) else {
         return WorkbookFormats::default();
     };
-    let date1904 = xlsx_date1904(&mut zip);
+    let (date1904, recalc_on_open) = xlsx_workbook_flags(&mut zip);
     let mut out = WorkbookFormats {
         date1904,
+        recalc_on_open,
         ..Default::default()
     };
     // No styles part: no formats, but the text rule still applies.

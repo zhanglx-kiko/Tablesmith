@@ -88,6 +88,8 @@ pub struct RawWorkbook {
     /// xls / xlsb workbook with formulas: their text is not in `RawSheet::formulas` (see
     /// there); the frontend reads it from the file bytes (`read_file_bytes`).
     pub formulas_pending: bool,
+    /// Excel recalculates all formulas when the file opens (`fullCalcOnLoad`).
+    pub recalc_on_open: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -475,6 +477,7 @@ pub fn read_workbook(path: &Path) -> Result<RawWorkbook, String> {
         Sheets::Ods(_) => Default::default(),
     };
     let date1904 = sheet_formats.date1904;
+    let recalc_on_open = sheet_formats.recalc_on_open;
     let mut sheet_formats = std::mem::take(&mut sheet_formats.sheets);
     let metadata: Vec<calamine::Sheet> = workbook.sheets_metadata().to_vec();
     let mut sheets = Vec::new();
@@ -543,6 +546,7 @@ pub fn read_workbook(path: &Path) -> Result<RawWorkbook, String> {
         date1904,
         lost_cells,
         formulas_pending,
+        recalc_on_open,
     })
 }
 
@@ -793,8 +797,8 @@ mod tests {
     fn export_payloads() {
         let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/import-payloads");
         fs::create_dir_all(&out).unwrap();
-        let mut dirs =
-            vec![PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../sample-data/edge-cases")];
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../sample-data");
+        let mut dirs = vec![root.join("edge-cases"), root.join("import-corpus")];
         if Path::new("D:/tmp/excel").exists() {
             dirs.push(PathBuf::from("D:/tmp/excel"));
         }
