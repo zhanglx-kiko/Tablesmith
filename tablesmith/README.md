@@ -198,11 +198,9 @@ tablesmith/
 
 ---
 
-## 📚 完整 V1.0 规格、架构与演进路线
+## 📚 完整 V1.0 规格与系统设计基线
 
-本项目以以下两份文档作为唯一权威基线（Single Source of Truth），完整覆盖功能口径、百万行嵌入式 DuckDB 引擎升级、多值透视、表达式引擎、受控编辑、多页矢量 PDF 报表及 6 步纵切片实施计划：
+本项目以以下两份文档作为 V1.0 唯一权威基线（Single Source of Truth），完整覆盖全量功能口径、性能与安全指标、嵌入式 DuckDB 三通道存储架构、41 个 Tauri IPC 契约、多页矢量 PDF 引擎、ADR 与交付里程碑：
 
-- 产品需求规格与验收基线：[`docs/SRS.md`](docs/SRS.md)
-- 系统架构、数据模型与 IPC 设计：[`docs/SDD.md`](docs/SDD.md)
-- [ ] 动态联动仪表盘（Dashboard），支持多图表多工作表联动筛选
-- [ ] 本地大模型（Ollama / DeepSeek）私有化智能分析助手，自然语言一键生成透视表与图表配置
+- 产品需求规格与性能/安全基线：[`docs/SRS.md`](docs/SRS.md)
+- 系统架构、数据模型、安全与 IPC 设计：[`docs/SDD.md`](docs/SDD.md)
