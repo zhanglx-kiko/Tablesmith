@@ -593,36 +593,65 @@ fn perf_sla_million_row_all_metrics() {
         pdf_res.page_count, perf14_ms, pdf_size
     );
 
-    // PERF-15: Task cancellation <= 300ms (real DuckDB InterruptHandle on heavy query)
+    // PERF-15: Task cancellation <= 300ms (real DuckDB InterruptHandle on multi-second non-short-circuitable query)
     let cancel_conn = pool.read_conn().expect("cancel conn");
     let cancel_tid = "perf15_cancel";
     let cancel_guard = tasks
         .register_with_interrupt(cancel_tid, Some(cancel_conn.interrupt_handle()))
         .expect("register cancel");
+    // 1,000,000 rows CROSS JOIN range(500) = 500,000,000 streaming tuples with coupled
+    // transcendental math `sin(a.n_7 + b.k) + cos(a.n_8 + b.k) + atan(a.n_9 + b.k)`:
+    // - No WHERE filter to push down, no LIMIT to stop early, non-separable across `a` and `b`
+    // - Runs ~8-15 seconds uninterrupted in Release mode while checking DuckDB InterruptState every vector batch
+    let unoptimizable_heavy_sql = format!(
+        "SELECT SUM(sin(COALESCE(a.n_7, 1.0) + CAST(b.k AS DOUBLE)) + cos(COALESCE(a.n_8, 1.0) + CAST(b.k AS DOUBLE)) + atan(COALESCE(a.n_9, 1.0) + CAST(b.k AS DOUBLE))) FROM {} a CROSS JOIN range(500) b(k)",
+        sheet_1m.physical_table
+    );
+    let start_barrier = Arc::new(std::sync::Barrier::new(2));
+    let barrier_bg = start_barrier.clone();
     let tasks_bg = tasks.clone();
     let cancel_handle = thread::spawn(move || {
-        thread::sleep(Duration::from_millis(60));
+        barrier_bg.wait();
+        // Let DuckDB enter active multi-threaded vectorized execution for 250ms before cancelling
+        thread::sleep(Duration::from_millis(250));
         let t_cancel = Instant::now();
-        tasks_bg.cancel(cancel_tid);
+        assert!(
+            tasks_bg.cancel(cancel_tid),
+            "cancel_task must hit active task"
+        );
         t_cancel
     });
-    let heavy_res = cancel_conn.execute(
-        &format!(
-            "SELECT COUNT(*) FROM {} a, (SELECT range AS k FROM range(200)) b WHERE a.c_0 LIKE '%ZZZZ%'",
-            sheet_1m.physical_table
-        ),
-        [],
+    start_barrier.wait();
+    let t_query_start = Instant::now();
+    let heavy_res: Result<Option<f64>, duckdb::Error> =
+        cancel_conn.query_row(&unoptimizable_heavy_sql, [], |r| r.get(0));
+    let t_returned = Instant::now();
+    let total_query_ms = t_query_start.elapsed().as_secs_f64() * 1000.0;
+    let t_cancel = cancel_handle.join().expect("join cancel thread");
+
+    let err = heavy_res.expect_err(
+        "PERF-15 query completed normally instead of being interrupted; query was not heavy enough",
     );
-    let t_cancel = cancel_handle.join().expect("join cancel");
-    let perf15_ms = t_cancel.elapsed().as_secs_f64() * 1000.0;
+    let err_msg = err.to_string();
     assert!(
-        heavy_res.is_err() || cancel_guard.is_cancelled(),
-        "expected interrupted query"
+        err_msg.to_ascii_lowercase().contains("interrupt"),
+        "expected DuckDB interrupted error, got: {err_msg}"
     );
+    assert!(
+        cancel_guard.is_cancelled(),
+        "cancellation token must be set"
+    );
+    assert!(
+        t_returned >= t_cancel,
+        "query returned ({total_query_ms:.1}ms) before cancel was issued!"
+    );
+    let perf15_ms = t_returned.duration_since(t_cancel).as_secs_f64() * 1000.0;
     drop(cancel_guard);
     println!(
-        "PERF-15 (cancel_task interruption <= 300ms): {:.1} ms",
-        perf15_ms
+        "PERF-15 (cancel_task -> interrupted query return <= 300ms): {:.2} ms (query ran {:.1} ms total, err=\"{}\")",
+        perf15_ms,
+        total_query_ms,
+        err_msg.lines().next().unwrap_or(&err_msg)
     );
 
     // Assert every single backend SLA gate!
