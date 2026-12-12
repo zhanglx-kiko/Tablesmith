@@ -84,13 +84,13 @@ pub fn format_f64_raw(value: f64) -> String {
             format!("{effective_digits}{zeros}")
         } else {
             let split = int_len as usize;
-            format!("{}.{}", &effective_digits[..split], &effective_digits[split..])
+            format!(
+                "{}.{}",
+                &effective_digits[..split],
+                &effective_digits[split..]
+            )
         };
-        if negative {
-            format!("-{body}")
-        } else {
-            body
-        }
+        if negative { format!("-{body}") } else { body }
     } else if let Some(stripped) = s.strip_suffix(".0") {
         stripped.to_string()
     } else {
@@ -151,7 +151,10 @@ fn parse_unsigned_number_core(core: &str) -> Option<(String, bool, bool, bool, u
         if groups.len() < 2 {
             return None;
         }
-        if groups[0].is_empty() || groups[0].len() > 3 || !groups[0].bytes().all(|b| b.is_ascii_digit()) {
+        if groups[0].is_empty()
+            || groups[0].len() > 3
+            || !groups[0].bytes().all(|b| b.is_ascii_digit())
+        {
             return None;
         }
         clean.push_str(groups[0]);
@@ -192,7 +195,13 @@ fn parse_unsigned_number_core(core: &str) -> Option<(String, bool, bool, bool, u
         clean.push_str(exp);
     }
 
-    Some((clean, frac_part.is_some(), has_exp, has_comma, int_digits_len))
+    Some((
+        clean,
+        frac_part.is_some(),
+        has_exp,
+        has_comma,
+        int_digits_len,
+    ))
 }
 
 /// Unified financial numeric parser (`parseNumericCell` per SRS §5.5.1):
@@ -229,11 +238,11 @@ pub fn parse_numeric_cell(val: &str) -> Option<f64> {
         sign1 = s.chars().next();
         s = rest.trim_start_matches(' ');
     }
-    if let Some(first) = s.chars().next() {
-        if is_currency_char(first) {
-            has_currency = true;
-            s = s[first.len_utf8()..].trim_start_matches(' ');
-        }
+    if let Some(first) = s.chars().next()
+        && is_currency_char(first)
+    {
+        has_currency = true;
+        s = s[first.len_utf8()..].trim_start_matches(' ');
     }
     if let Some(rest) = s.strip_prefix(['+', '-']) {
         sign2 = s.chars().next();
@@ -264,8 +273,13 @@ pub fn parse_numeric_cell(val: &str) -> Option<f64> {
 
     // RL-01 exclusion 1: multi-digit leading-zero integer code (e.g. "00892", "01234").
     // Only applies when plain integer (no dot, no comma, no currency, no percent, no exp).
-    if !has_dot && !has_comma && !has_currency && !is_percent && !has_exp
-        && s.len() >= 2 && s.starts_with('0')
+    if !has_dot
+        && !has_comma
+        && !has_currency
+        && !is_percent
+        && !has_exp
+        && s.len() >= 2
+        && s.starts_with('0')
     {
         return None;
     }
@@ -454,7 +468,8 @@ pub fn parse_date_cell_with_time_flag(val: &str) -> Option<(i64, bool)> {
             let mo: u32 = parts[1].parse().ok()?;
             let d: u32 = parts[2].parse().ok()?;
             (y, mo, d)
-        } else if sep == '/' && parts[2].len() == 4 && parts[2].bytes().all(|b| b.is_ascii_digit()) {
+        } else if sep == '/' && parts[2].len() == 4 && parts[2].bytes().all(|b| b.is_ascii_digit())
+        {
             // US M/D/YYYY
             let mo: u32 = parts[0].parse().ok()?;
             let d: u32 = parts[1].parse().ok()?;
@@ -477,11 +492,7 @@ pub fn parse_date_cell_with_time_flag(val: &str) -> Option<(i64, bool)> {
     let (time, has_nonzero_time) = if let Some(tp) = time_str {
         // Strip optional timezone offset like +08:00 / Z
         let clean_tp = if let Some(pos) = tp.find(['+', '-']) {
-            if pos >= 5 {
-                &tp[..pos]
-            } else {
-                tp
-            }
+            if pos >= 5 { &tp[..pos] } else { tp }
         } else {
             tp
         };
@@ -584,8 +595,12 @@ pub fn format_date_pattern(date_text: &str, pattern: &str) -> Option<String> {
 pub fn date_diff(start_text: &str, end_text: &str, unit: &str) -> Option<i64> {
     let (s_ms, _) = parse_date_cell_with_time_flag(start_text)?;
     let (e_ms, _) = parse_date_cell_with_time_flag(end_text)?;
-    let s_dt = chrono::DateTime::from_timestamp_millis(s_ms)?.naive_utc().date();
-    let e_dt = chrono::DateTime::from_timestamp_millis(e_ms)?.naive_utc().date();
+    let s_dt = chrono::DateTime::from_timestamp_millis(s_ms)?
+        .naive_utc()
+        .date();
+    let e_dt = chrono::DateTime::from_timestamp_millis(e_ms)?
+        .naive_utc()
+        .date();
     match unit.trim().to_ascii_lowercase().as_str() {
         "day" => Some((e_dt - s_dt).num_days()),
         "month" => {
@@ -646,7 +661,10 @@ mod tests {
         assert_eq!(parse_numeric_cell("12.5%"), Some(0.125));
         assert_eq!(parse_numeric_cell("0"), Some(0.0));
         assert_eq!(parse_numeric_cell("0.25"), Some(0.25));
-        assert_eq!(parse_numeric_cell("28975557.700000003"), Some(28975557.700000003));
+        assert_eq!(
+            parse_numeric_cell("28975557.700000003"),
+            Some(28975557.700000003)
+        );
         // Exclusions
         assert_eq!(parse_numeric_cell("00892"), None);
         assert_eq!(parse_numeric_cell("7291837465918273641"), None);
@@ -676,8 +694,17 @@ mod tests {
         assert!(parse_date_cell("2025-02-29").is_none());
         assert!(parse_date_cell("2024-13-01").is_none());
         assert!(parse_date_cell("15/02/2024").is_none());
-        assert_eq!(excel_serial_to_text(45322.0, false).as_deref(), Some("2024-01-31"));
-        assert_eq!(excel_serial_to_text(60.0, false).as_deref(), Some("1900-02-29"));
-        assert_eq!(excel_serial_to_text(61.0, false).as_deref(), Some("1900-03-01"));
+        assert_eq!(
+            excel_serial_to_text(45322.0, false).as_deref(),
+            Some("2024-01-31")
+        );
+        assert_eq!(
+            excel_serial_to_text(60.0, false).as_deref(),
+            Some("1900-02-29")
+        );
+        assert_eq!(
+            excel_serial_to_text(61.0, false).as_deref(),
+            Some("1900-03-01")
+        );
     }
 }

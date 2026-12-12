@@ -1,6 +1,6 @@
 use chrono::{Datelike, NaiveDate, Weekday};
 
-use crate::ops::numeric_date::{excel_serial_to_text, EXCEL_MAX};
+use crate::ops::numeric_date::{EXCEL_MAX, excel_serial_to_text};
 
 pub const OVERFLOW: &str = "############";
 
@@ -61,10 +61,10 @@ pub fn builtin_format_zh_cn(id: u32) -> &'static str {
 
 /// Resolve `#<id>` built-in tokens into their zh-CN format codes; custom codes pass through.
 pub fn resolve_format_code(code: &str) -> String {
-    if let Some(rest) = code.strip_prefix('#') {
-        if let Ok(id) = rest.parse::<u32>() {
-            return builtin_format_zh_cn(id).to_string();
-        }
+    if let Some(rest) = code.strip_prefix('#')
+        && let Ok(id) = rest.parse::<u32>()
+    {
+        return builtin_format_zh_cn(id).to_string();
     }
     code.to_string()
 }
@@ -158,10 +158,11 @@ fn is_color_tag(inner: &str) -> bool {
     ) {
         return true;
     }
-    if let Some(rest) = lower.strip_prefix("color") {
-        if rest.trim().chars().all(|c| c.is_ascii_digit()) && !rest.trim().is_empty() {
-            return true;
-        }
+    if let Some(rest) = lower.strip_prefix("color")
+        && rest.trim().chars().all(|c| c.is_ascii_digit())
+        && !rest.trim().is_empty()
+    {
+        return true;
     }
     false
 }
@@ -187,7 +188,10 @@ fn parse_condition_tag(inner: &str) -> Option<Condition> {
 
 fn is_duration_bracket(inner: &str) -> bool {
     let lower = inner.to_ascii_lowercase();
-    !lower.is_empty() && (lower.chars().all(|c| c == 'h') || lower.chars().all(|c| c == 'm') || lower.chars().all(|c| c == 's'))
+    !lower.is_empty()
+        && (lower.chars().all(|c| c == 'h')
+            || lower.chars().all(|c| c == 'm')
+            || lower.chars().all(|c| c == 's'))
 }
 
 fn normalize_section(raw: &str) -> ParsedSection {
@@ -237,36 +241,36 @@ fn normalize_section(raw: &str) -> ParsedSection {
             i += 2.min(chars.len() - i);
             continue;
         }
-        if ch == '[' {
-            if let Some(end_rel) = chars[i + 1..].iter().position(|&c| c == ']') {
-                let inner: String = chars[i + 1..i + 1 + end_rel].iter().collect();
-                i = i + 2 + end_rel;
-                if is_color_tag(&inner) {
-                    continue;
-                }
-                if let Some(cond) = parse_condition_tag(&inner) {
-                    condition = Some(cond);
-                    continue;
-                }
-                if is_duration_bracket(&inner) {
-                    out.push('[');
-                    out.push_str(&inner);
-                    out.push(']');
-                    continue;
-                }
-                // Currency / locale tag `[$¥-804]` or `[$-409]`
-                if let Some(rest) = inner.strip_prefix('$') {
-                    let sym = rest.split('-').next().unwrap_or("");
-                    if !sym.is_empty() {
-                        out.push('"');
-                        out.push_str(sym);
-                        out.push('"');
-                    }
-                    continue;
-                }
-                // DBNum or locale tags `[DBNum1]`, `[$-F800]`
+        if ch == '['
+            && let Some(end_rel) = chars[i + 1..].iter().position(|&c| c == ']')
+        {
+            let inner: String = chars[i + 1..i + 1 + end_rel].iter().collect();
+            i = i + 2 + end_rel;
+            if is_color_tag(&inner) {
                 continue;
             }
+            if let Some(cond) = parse_condition_tag(&inner) {
+                condition = Some(cond);
+                continue;
+            }
+            if is_duration_bracket(&inner) {
+                out.push('[');
+                out.push_str(&inner);
+                out.push(']');
+                continue;
+            }
+            // Currency / locale tag `[$¥-804]` or `[$-409]`
+            if let Some(rest) = inner.strip_prefix('$') {
+                let sym = rest.split('-').next().unwrap_or("");
+                if !sym.is_empty() {
+                    out.push('"');
+                    out.push_str(sym);
+                    out.push('"');
+                }
+                continue;
+            }
+            // DBNum or locale tags `[DBNum1]`, `[$-F800]`
+            continue;
         }
         out.push(ch);
         i += 1;
@@ -305,10 +309,10 @@ fn section_has_own_sign(code: &str) -> bool {
             continue;
         }
         if !quoted && ch == '\\' {
-            if let Some(&nc) = chars.get(i + 1) {
-                if nc == '-' || nc == '(' {
-                    return true;
-                }
+            if let Some(&nc) = chars.get(i + 1)
+                && (nc == '-' || nc == '(')
+            {
+                return true;
             }
             i += 2;
             continue;
@@ -358,15 +362,15 @@ fn section_is_date(code: &str) -> bool {
             i += 2.min(chars.len() - i);
             continue;
         }
-        if ch == '[' {
-            if let Some(end_rel) = chars[i + 1..].iter().position(|&c| c == ']') {
-                let inner: String = chars[i + 1..i + 1 + end_rel].iter().collect();
-                if is_duration_bracket(&inner) {
-                    has_date_tok = true;
-                }
-                i = i + 2 + end_rel;
-                continue;
+        if ch == '['
+            && let Some(end_rel) = chars[i + 1..].iter().position(|&c| c == ']')
+        {
+            let inner: String = chars[i + 1..i + 1 + end_rel].iter().collect();
+            if is_duration_bracket(&inner) {
+                has_date_tok = true;
             }
+            i = i + 2 + end_rel;
+            continue;
         }
         match ch.to_ascii_lowercase() {
             'y' | 'm' | 'd' | 'h' | 's' | 'e' => {
@@ -558,16 +562,38 @@ const MONTHS_SHORT: [&str; 12] = [
     "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
 ];
 const MONTHS_LONG: [&str; 12] = [
-    "January", "February", "March", "April", "May", "June", "July", "August", "September",
-    "October", "November", "December",
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
 ];
 const DAYS_SHORT: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const DAYS_LONG: [&str; 7] = [
-    "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday",
+    "Monday",
+    "Tuesday",
+    "Wednesday",
+    "Thursday",
+    "Friday",
+    "Saturday",
+    "Sunday",
 ];
 const DAYS_ZH_SHORT: [&str; 7] = ["一", "二", "三", "四", "五", "六", "日"];
 const DAYS_ZH_LONG: [&str; 7] = [
-    "星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日",
+    "星期一",
+    "星期二",
+    "星期三",
+    "星期四",
+    "星期五",
+    "星期六",
+    "星期日",
 ];
 
 #[derive(Debug, Clone)]
@@ -582,7 +608,7 @@ enum DateToken {
     ElapsedH(usize),
     ElapsedM(usize),
     ElapsedS(usize),
-    AmPm(bool), // true = AM/PM, false = A/P
+    AmPm(bool),  // true = AM/PM, false = A/P
     ZhDay(bool), // true = aaaa, false = aaa
 }
 
@@ -621,20 +647,20 @@ fn format_date_section(section: &ParsedSection, serial: f64, date1904: bool) -> 
             }
             continue;
         }
-        if ch == '[' {
-            if let Some(end_rel) = chars[i + 1..].iter().position(|&c| c == ']') {
-                let inner: String = chars[i + 1..i + 1 + end_rel].iter().collect();
-                let lower = inner.to_ascii_lowercase();
-                if lower.chars().all(|c| c == 'h') {
-                    tokens.push(DateToken::ElapsedH(lower.len()));
-                } else if lower.chars().all(|c| c == 'm') {
-                    tokens.push(DateToken::ElapsedM(lower.len()));
-                } else if lower.chars().all(|c| c == 's') {
-                    tokens.push(DateToken::ElapsedS(lower.len()));
-                }
-                i = i + 2 + end_rel;
-                continue;
+        if ch == '['
+            && let Some(end_rel) = chars[i + 1..].iter().position(|&c| c == ']')
+        {
+            let inner: String = chars[i + 1..i + 1 + end_rel].iter().collect();
+            let lower = inner.to_ascii_lowercase();
+            if lower.chars().all(|c| c == 'h') {
+                tokens.push(DateToken::ElapsedH(lower.len()));
+            } else if lower.chars().all(|c| c == 'm') {
+                tokens.push(DateToken::ElapsedM(lower.len()));
+            } else if lower.chars().all(|c| c == 's') {
+                tokens.push(DateToken::ElapsedS(lower.len()));
             }
+            i = i + 2 + end_rel;
+            continue;
         }
         let rest: String = chars[i..].iter().collect();
         let rest_upper = rest.to_ascii_uppercase();
@@ -710,16 +736,23 @@ fn format_date_section(section: &ParsedSection, serial: f64, date1904: bool) -> 
             }
             DateToken::MonthOrMin(n) => {
                 // Disambiguate minutes vs month: `m` right after Hour/ElapsedH OR right before Sec/ElapsedS -> minutes!
-                let prev_is_hour = tokens[..idx].iter().rev().find_map(|t| match t {
-                    DateToken::Lit(_) => None,
-                    DateToken::Hour(_) | DateToken::ElapsedH(_) => Some(true),
-                    _ => Some(false),
-                }).unwrap_or(false);
-                let next_is_sec = tokens[idx + 1..].iter().find_map(|t| match t {
-                    DateToken::Lit(_) => None,
-                    DateToken::Sec(_) | DateToken::ElapsedS(_) => Some(true),
-                    _ => Some(false),
-                }).unwrap_or(false);
+                let prev_is_hour = tokens[..idx]
+                    .iter()
+                    .rev()
+                    .find_map(|t| match t {
+                        DateToken::Lit(_) => None,
+                        DateToken::Hour(_) | DateToken::ElapsedH(_) => Some(true),
+                        _ => Some(false),
+                    })
+                    .unwrap_or(false);
+                let next_is_sec = tokens[idx + 1..]
+                    .iter()
+                    .find_map(|t| match t {
+                        DateToken::Lit(_) => None,
+                        DateToken::Sec(_) | DateToken::ElapsedS(_) => Some(true),
+                        _ => Some(false),
+                    })
+                    .unwrap_or(false);
                 if prev_is_hour || next_is_sec {
                     if *n >= 2 {
                         out.push_str(&format!("{:02}", p.min));
@@ -799,7 +832,11 @@ fn format_date_section(section: &ParsedSection, serial: f64, date1904: bool) -> 
             }
             DateToken::ZhDay(long) => {
                 let wi = p.weekday.num_days_from_monday() as usize;
-                out.push_str(if *long { DAYS_ZH_LONG[wi] } else { DAYS_ZH_SHORT[wi] });
+                out.push_str(if *long {
+                    DAYS_ZH_LONG[wi]
+                } else {
+                    DAYS_ZH_SHORT[wi]
+                });
             }
         }
     }
@@ -851,13 +888,14 @@ fn try_format_fraction(code: &str, v: f64) -> Option<Result<String, ()>> {
     if num_pat.is_empty() || !num_pat.chars().all(|c| c == '?') {
         return None;
     }
-    let fixed_den: Option<i64> = if den_pat.chars().all(|c| c.is_ascii_digit()) && !den_pat.is_empty() {
-        den_pat.parse().ok()
-    } else if !den_pat.is_empty() && den_pat.chars().all(|c| c == '?') {
-        None
-    } else {
-        return None;
-    };
+    let fixed_den: Option<i64> =
+        if den_pat.chars().all(|c| c.is_ascii_digit()) && !den_pat.is_empty() {
+            den_pat.parse().ok()
+        } else if !den_pat.is_empty() && den_pat.chars().all(|c| c == '?') {
+            None
+        } else {
+            return None;
+        };
 
     let x = round_sig_digits(v / (1.0 + f64::EPSILON * 4.0), 15);
     let whole = if mixed { x.floor() as i64 } else { 0 };
@@ -901,7 +939,13 @@ fn try_format_fraction(code: &str, v: f64) -> Option<Result<String, ()>> {
 
 /// Pure digit template such as `000-0000` or `(000) 000-0000`.
 fn try_format_digit_template(code: &str, v: f64) -> Option<String> {
-    if code.contains('.') || code.contains(',') || code.contains('%') || code.contains('/') || code.contains('E') || code.contains('e') {
+    if code.contains('.')
+        || code.contains(',')
+        || code.contains('%')
+        || code.contains('/')
+        || code.contains('E')
+        || code.contains('e')
+    {
         return None;
     }
     let chars: Vec<char> = code.chars().collect();
@@ -937,7 +981,9 @@ fn try_format_digit_template(code: &str, v: f64) -> Option<String> {
             return None;
         }
     }
-    let has_nonspace_lit = tokens.iter().any(|(ph, lit)| ph.is_none() && !lit.trim().is_empty());
+    let has_nonspace_lit = tokens
+        .iter()
+        .any(|(ph, lit)| ph.is_none() && !lit.trim().is_empty());
     let has_ph = tokens.iter().any(|(ph, _)| ph.is_some());
     if !has_nonspace_lit || !has_ph {
         return None;
@@ -965,11 +1011,11 @@ fn try_format_digit_template(code: &str, v: f64) -> Option<String> {
             };
         }
     }
-    if !digits.is_empty() {
-        if let Some(fi) = first_ph {
-            let extra: String = digits.into_iter().collect();
-            out[fi] = format!("{extra}{}", out[fi]);
-        }
+    if !digits.is_empty()
+        && let Some(fi) = first_ph
+    {
+        let extra: String = digits.into_iter().collect();
+        out[fi] = format!("{extra}{}", out[fi]);
     }
     Some(out.concat())
 }
@@ -1096,16 +1142,28 @@ fn format_numeric_section(code: &str, v: f64) -> Result<String, ()> {
     }
 
     // Scientific / engineering format (`E+` / `E-`)
-    if let Some(epos) = body.find("E+").or_else(|| body.find("E-")).or_else(|| body.find("e+")).or_else(|| body.find("e-")) {
+    if let Some(epos) = body
+        .find("E+")
+        .or_else(|| body.find("E-"))
+        .or_else(|| body.find("e+"))
+        .or_else(|| body.find("e-"))
+    {
         let mant_pat = &body[..epos];
         let exp_sign_plus = &body[epos + 1..epos + 2] == "+";
         let exp_pat = &body[epos + 2..];
         let exp_digits = exp_pat.chars().filter(|c| *c == '0').count().max(1);
 
         let (int_pat, frac_pat) = mant_pat.split_once('.').unwrap_or((mant_pat, ""));
-        let int_total = int_pat.chars().filter(|c| matches!(c, '0' | '#' | '?')).count().max(1);
+        let int_total = int_pat
+            .chars()
+            .filter(|c| matches!(c, '0' | '#' | '?'))
+            .count()
+            .max(1);
         let int_zeros = int_pat.chars().filter(|c| *c == '0').count();
-        let frac_places = frac_pat.chars().filter(|c| matches!(c, '0' | '#' | '?')).count();
+        let frac_places = frac_pat
+            .chars()
+            .filter(|c| matches!(c, '0' | '#' | '?'))
+            .count();
 
         if val == 0.0 {
             let iz = if int_total > 1 && int_pat.starts_with('#') {
@@ -1119,7 +1177,11 @@ fn format_numeric_section(code: &str, v: f64) -> Result<String, ()> {
                 String::new()
             };
             let es = if exp_sign_plus { "+" } else { "" };
-            return Ok(format!("{prefix}{iz}{fz}E{es}{:0width$}{suffix}", 0, width = exp_digits));
+            return Ok(format!(
+                "{prefix}{iz}{fz}E{es}{:0width$}{suffix}",
+                0,
+                width = exp_digits
+            ));
         }
 
         let raw_exp = val.abs().log10().floor() as i32;
@@ -1153,7 +1215,10 @@ fn format_numeric_section(code: &str, v: f64) -> Result<String, ()> {
         .unwrap_or((body_no_trailing_commas, ""));
     let use_thousands = int_pat.contains(',');
     let int_zeros = int_pat.chars().filter(|c| *c == '0').count();
-    let frac_places = frac_pat.chars().filter(|c| matches!(c, '0' | '#' | '?')).count();
+    let frac_places = frac_pat
+        .chars()
+        .filter(|c| matches!(c, '0' | '#' | '?'))
+        .count();
 
     let rounded = round_half_away(val, frac_places as i32);
     let formatted = format_fixed_mantissa(rounded, int_zeros, frac_pat, use_thousands);
@@ -1341,7 +1406,8 @@ pub fn format_number(value: f64, code: &str, date1904: bool) -> Option<String> {
 /// Format a text cell if the format has a 4th section containing `@`.
 pub fn format_text(value: &str, code: &str) -> Option<String> {
     let resolved = resolve_format_code(code);
-    if resolved.is_empty() || resolved == "General" || resolved == "G/通用格式" || resolved == "@" {
+    if resolved.is_empty() || resolved == "General" || resolved == "G/通用格式" || resolved == "@"
+    {
         return None;
     }
     let sections = split_sections(&resolved);
@@ -1408,10 +1474,10 @@ pub fn display_text_for_cell(
     match cell {
         GridCell::Null | GridCell::Bool(_) | GridCell::Error { .. } => None,
         GridCell::Number(n) => {
-            if let Some(c) = code {
-                if let Some(formatted) = format_number(*n, c, date1904) {
-                    return Some(formatted);
-                }
+            if let Some(c) = code
+                && let Some(formatted) = format_number(*n, c, date1904)
+            {
+                return Some(formatted);
             }
             if spreadsheet {
                 Some(format_general(*n))
@@ -1419,7 +1485,9 @@ pub fn display_text_for_cell(
                 None
             }
         }
-        GridCell::Date { serial: Some(s), .. } => {
+        GridCell::Date {
+            serial: Some(s), ..
+        } => {
             let c = code?;
             format_number(*s, c, date1904)
         }
@@ -1441,13 +1509,31 @@ mod tests {
 
     #[test]
     fn renders_zh_cn_builtins_and_custom_formats() {
-        assert_eq!(format_number(45322.0, "#14", false).as_deref(), Some("2024/1/31"));
-        assert_eq!(format_number(45322.0, "#31", false).as_deref(), Some("2024年1月31日"));
-        assert_eq!(format_number(0.614, "0.0%", false).as_deref(), Some("61.4%"));
-        assert_eq!(format_number(28975557.700000003, "$#,##0", false).as_deref(), Some("$28,975,558"));
-        assert_eq!(format_number(-1234.5, "#,##0.00;(#,##0.00)", false).as_deref(), Some("(1,234.50)"));
+        assert_eq!(
+            format_number(45322.0, "#14", false).as_deref(),
+            Some("2024/1/31")
+        );
+        assert_eq!(
+            format_number(45322.0, "#31", false).as_deref(),
+            Some("2024年1月31日")
+        );
+        assert_eq!(
+            format_number(0.614, "0.0%", false).as_deref(),
+            Some("61.4%")
+        );
+        assert_eq!(
+            format_number(28975557.700000003, "$#,##0", false).as_deref(),
+            Some("$28,975,558")
+        );
+        assert_eq!(
+            format_number(-1234.5, "#,##0.00;(#,##0.00)", false).as_deref(),
+            Some("(1,234.50)")
+        );
         assert_eq!(format_number(-1.0, "#14", false).as_deref(), Some(OVERFLOW));
-        assert_eq!(format_number(15000.0, "[>=10000]0.0,\"k\";0", false).as_deref(), Some("15.0k"));
+        assert_eq!(
+            format_number(15000.0, "[>=10000]0.0,\"k\";0", false).as_deref(),
+            Some("15.0k")
+        );
         assert_eq!(format_general(std::f64::consts::PI), "3.141592654");
     }
 }

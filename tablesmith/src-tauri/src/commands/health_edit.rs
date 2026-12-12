@@ -1,7 +1,7 @@
 use std::time::Instant;
 
-use tauri::ipc::Channel;
 use tauri::State;
+use tauri::ipc::Channel;
 
 use crate::commands::AppState;
 use crate::engine::schema::resolve_sheet;
@@ -42,11 +42,21 @@ pub async fn run_health_check(
 
     match res {
         Ok(r) => {
-            log_cmd_ok("run_health_check", &tid_log, r.total_rows, t0.elapsed().as_millis());
+            log_cmd_ok(
+                "run_health_check",
+                &tid_log,
+                r.total_rows,
+                t0.elapsed().as_millis(),
+            );
             Ok(r)
         }
         Err(e) => {
-            log_cmd_err("run_health_check", &tid_log, e.code.as_str(), t0.elapsed().as_millis());
+            log_cmd_err(
+                "run_health_check",
+                &tid_log,
+                e.code.as_str(),
+                t0.elapsed().as_millis(),
+            );
             Err(e.to_payload())
         }
     }

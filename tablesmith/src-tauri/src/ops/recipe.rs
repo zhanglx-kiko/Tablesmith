@@ -5,12 +5,12 @@ use std::path::Path;
 use duckdb::Connection;
 
 use crate::engine::schema::{
-    create_data_table_sql, create_meta_table_sql, resolve_sheet, resolve_step_snapshot,
-    sheet_edits_table, sheet_meta_table, sheet_raw_table, table_exists, validate_physical_table_name,
-    MAX_COLUMNS,
+    MAX_COLUMNS, create_data_table_sql, create_meta_table_sql, resolve_sheet,
+    resolve_step_snapshot, sheet_edits_table, sheet_meta_table, sheet_raw_table, table_exists,
+    validate_physical_table_name,
 };
 use crate::error::{AppError, AppResult};
-use crate::ops::clean_mask::{describe_step_label, execute_non_pivot_step, MaterializedSnapshot};
+use crate::ops::clean_mask::{MaterializedSnapshot, describe_step_label, execute_non_pivot_step};
 use crate::ops::expr_ast::validate_expression_against_headers;
 use crate::ops::pivot::execute_pivot_step;
 use crate::security::new_hex_id;
@@ -33,7 +33,8 @@ pub fn read_and_validate_recipe_file(path: &Path) -> AppResult<Recipe> {
     if meta.len() > MAX_RECIPE_BYTES {
         return Err(AppError::file_too_large("步骤配方文件超过 5 MB 大小上限"));
     }
-    let raw = fs::read_to_string(path).map_err(|e| AppError::io(format!("读取步骤文件失败：{e}")))?;
+    let raw =
+        fs::read_to_string(path).map_err(|e| AppError::io(format!("读取步骤文件失败：{e}")))?;
     let recipe: Recipe = serde_json::from_str(&raw)
         .map_err(|e| AppError::invalid_input(format!("步骤配方 JSON 格式非法：{e}")))?;
     if recipe.version != 1 {
@@ -137,7 +138,10 @@ pub fn preflight_recipe_columns(initial_headers: &[String], steps: &[RecipeStep]
                     if e.message.contains("未找到名为") {
                         AppError::missing_column(format!("第 {step_no} 步：{}", e.message))
                     } else {
-                        AppError::expression_error(format!("第 {step_no} 步：{}", e.message), e.detail)
+                        AppError::expression_error(
+                            format!("第 {step_no} 步：{}", e.message),
+                            e.detail,
+                        )
                     }
                 })?;
                 cur_headers.push(t.to_string());
@@ -158,10 +162,10 @@ pub fn preflight_recipe_columns(initial_headers: &[String], steps: &[RecipeStep]
                 for rf in &config.row_fields {
                     require_col(&cur_headers, step_no, rf)?;
                 }
-                if let Some(ref cf) = config.col_field {
-                    if !cf.is_empty() {
-                        require_col(&cur_headers, step_no, cf)?;
-                    }
+                if let Some(ref cf) = config.col_field
+                    && !cf.is_empty()
+                {
+                    require_col(&cur_headers, step_no, cf)?;
                 }
                 for m in &config.metrics {
                     require_col(&cur_headers, step_no, &m.value_field)?;
@@ -246,10 +250,10 @@ fn drop_step_tables(conn: &Connection, snap_tbl: &str, snap_meta: Option<&str>) 
     if validate_physical_table_name(snap_tbl).is_ok() {
         let _ = conn.execute(&format!("DROP TABLE IF EXISTS {snap_tbl}"), []);
     }
-    if let Some(mt) = snap_meta {
-        if validate_physical_table_name(mt).is_ok() {
-            let _ = conn.execute(&format!("DROP TABLE IF EXISTS {mt}"), []);
-        }
+    if let Some(mt) = snap_meta
+        && validate_physical_table_name(mt).is_ok()
+    {
+        let _ = conn.execute(&format!("DROP TABLE IF EXISTS {mt}"), []);
     }
 }
 
@@ -262,8 +266,8 @@ fn insert_step_row(
     snap: &MaterializedSnapshot,
 ) -> AppResult<()> {
     let (op_type, label) = describe_step_label(step);
-    let step_payload = serde_json::to_string(step)
-        .map_err(|e| AppError::db(format!("序列化步骤失败：{e}")))?;
+    let step_payload =
+        serde_json::to_string(step).map_err(|e| AppError::db(format!("序列化步骤失败：{e}")))?;
     let headers_json = serde_json::to_string(&snap.headers)
         .map_err(|e| AppError::db(format!("序列化步骤列名失败：{e}")))?;
     let profiles_json = serde_json::to_string(&snap.column_profiles)
@@ -354,7 +358,11 @@ pub fn apply_step_to_sheet(
     }
 
     if let Err(e) = insert_step_row(conn, sheet_id, next_index, step, rows_before, &snap) {
-        drop_step_tables(conn, &snap.snapshot_table, snap.snapshot_meta_table.as_deref());
+        drop_step_tables(
+            conn,
+            &snap.snapshot_table,
+            snap.snapshot_meta_table.as_deref(),
+        );
         return Err(e);
     }
 
@@ -399,7 +407,9 @@ pub fn reset_all_steps(conn: &Connection, sheet_id: &str) -> AppResult<SheetStep
 pub fn commit_working_steps(conn: &Connection, sheet_id: &str) -> AppResult<CommitStepsResult> {
     let working = resolve_sheet(conn, sheet_id, true)?;
     if working.step_count == 0 {
-        return Err(AppError::invalid_input("当前工作表没有可覆盖提交的处理步骤"));
+        return Err(AppError::invalid_input(
+            "当前工作表没有可覆盖提交的处理步骤",
+        ));
     }
 
     let raw_tbl = sheet_raw_table(sheet_id)?;
@@ -490,7 +500,10 @@ pub fn replay_recipe_steps(
 /// Replays existing `sheet_steps` sequentially from the updated base sheet.
 /// If step `k` fails, retains `0..k`, drops `>= k` invalid snapshots, and returns `Some(warning)`
 /// WITHOUT ever rolling back the base cell edit!
-pub fn refresh_steps_after_edit(conn: &Connection, sheet_id: &str) -> AppResult<(usize, Option<String>)> {
+pub fn refresh_steps_after_edit(
+    conn: &Connection,
+    sheet_id: &str,
+) -> AppResult<(usize, Option<String>)> {
     let existing = get_sheet_steps_state(conn, sheet_id)?;
     if existing.steps.is_empty() {
         return Ok((0, None));
@@ -558,7 +571,11 @@ pub fn save_source_as_sheet(
 
     let new_sheet_id = new_hex_id();
     let new_raw = sheet_raw_table(&new_sheet_id)?;
-    let ddl = create_data_table_sql(&new_raw, &resolved.companion_flags, resolved.has_total_row_col)?;
+    let ddl = create_data_table_sql(
+        &new_raw,
+        &resolved.companion_flags,
+        resolved.has_total_row_col,
+    )?;
     conn.execute_batch(&ddl)?;
     conn.execute_batch(&format!(
         "INSERT INTO {new_raw} SELECT * FROM {};",

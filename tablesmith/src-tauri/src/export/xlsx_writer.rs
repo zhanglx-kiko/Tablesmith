@@ -73,7 +73,7 @@ impl StreamingXlsxWorkbook {
                 .map_err(|e| AppError::io(format!("写入 Excel 表头失败：{e}")))?;
         }
 
-        let write_result = row_feeder(&mut |row_num_1based, cells| {
+        row_feeder(&mut |row_num_1based, cells| {
             for (c_idx, val) in cells.iter().enumerate() {
                 let col = c_idx as u16;
                 if value_mode == ValueMode::Excel {
@@ -105,9 +105,7 @@ impl StreamingXlsxWorkbook {
                 }
             }
             Ok(())
-        });
-
-        write_result
+        })
     }
 
     pub fn save_to_path(&mut self, path: &Path) -> AppResult<()> {

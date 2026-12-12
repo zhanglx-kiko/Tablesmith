@@ -38,10 +38,8 @@ pub fn write_csv_row<W: Write>(
         } else {
             cell.as_str()
         };
-        let needs_quote = val.contains(delim)
-            || val.contains('"')
-            || val.contains('\n')
-            || val.contains('\r');
+        let needs_quote =
+            val.contains(delim) || val.contains('"') || val.contains('\n') || val.contains('\r');
         if needs_quote {
             w.write_all(b"\"")?;
             for ch in val.chars() {
@@ -124,12 +122,12 @@ pub fn write_json_end<W: Write>(w: &mut W, row_count: u64, pretty: bool) -> AppR
 }
 
 fn write_json_cell_value<W: Write>(w: &mut W, s: &str, value_mode: ValueMode) -> AppResult<()> {
-    if value_mode == ValueMode::Raw {
-        if let Some(_n) = parse_lossless_numeric_literal(s) {
-            // `s` is already proven lossless decimal literal matching `format_f64_raw` (SDD §4.5 #1)
-            w.write_all(s.as_bytes())?;
-            return Ok(());
-        }
+    if value_mode == ValueMode::Raw
+        && let Some(_n) = parse_lossless_numeric_literal(s)
+    {
+        // `s` is already proven lossless decimal literal matching `format_f64_raw` (SDD §4.5 #1)
+        w.write_all(s.as_bytes())?;
+        return Ok(());
     }
     write_json_string(w, s)
 }
@@ -315,8 +313,10 @@ fn needs_yaml_quoting(s: &str) -> bool {
         return true;
     }
     s.chars().any(|c| {
-        matches!(c, ':' | '#' | '\n' | '\r' | '\t' | '"' | '\'' | '\\' | '[' | ']' | '{' | '}')
-            || (c as u32) < 0x20
+        matches!(
+            c,
+            ':' | '#' | '\n' | '\r' | '\t' | '"' | '\'' | '\\' | '[' | ']' | '{' | '}'
+        ) || (c as u32) < 0x20
     })
 }
 

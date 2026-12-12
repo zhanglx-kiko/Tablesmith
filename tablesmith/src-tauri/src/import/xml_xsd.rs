@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
-use quick_xml::events::{BytesStart, Event};
 use quick_xml::Reader;
+use quick_xml::events::{BytesStart, Event};
 
 use crate::engine::ingest::NormalizedSheet;
 use crate::engine::schema::{MAX_COLUMNS, MAX_ROWS};
@@ -89,12 +89,10 @@ pub fn decode_xml_entities(
                 "quot" => Some("\"".to_string()),
                 "apos" => Some("'".to_string()),
                 "nbsp" => Some("\u{00A0}".to_string()),
-                t if t.starts_with("#x") || t.starts_with("#X") => {
-                    u32::from_str_radix(&t[2..], 16)
-                        .ok()
-                        .and_then(char::from_u32)
-                        .map(|c| c.to_string())
-                }
+                t if t.starts_with("#x") || t.starts_with("#X") => u32::from_str_radix(&t[2..], 16)
+                    .ok()
+                    .and_then(char::from_u32)
+                    .map(|c| c.to_string()),
                 t if t.starts_with('#') => t[1..]
                     .parse::<u32>()
                     .ok()
@@ -141,14 +139,14 @@ fn read_attrs(
 ) -> AppResult<Vec<(String, String)>> {
     let mut attrs = Vec::new();
     for attr_res in e.attributes() {
-        let a = attr_res.map_err(|err| AppError::invalid_input(format!("XML 属性格式错误：{err}")))?;
-        let key_full = String::from_utf8_lossy(a.key.as_ref()).into_owned();
+        let a =
+            attr_res.map_err(|err| AppError::invalid_input(format!("XML 属性格式错误：{err}")))?;
+        let key_full = a.key.as_ref();
         if key_full == "xmlns" || key_full.starts_with("xmlns:") {
             continue;
         }
-        let key = strip_ns(&key_full).to_string();
-        let raw_val = String::from_utf8_lossy(a.value.as_ref()).into_owned();
-        let val = decode_xml_entities(&raw_val, entities, budget, 0)?;
+        let key = strip_ns(key_full).to_string();
+        let val = decode_xml_entities(a.value.as_ref(), entities, budget, 0)?;
         attrs.push((key, val));
     }
     Ok(attrs)
@@ -177,22 +175,33 @@ pub fn parse_xml_tree(text: &str) -> AppResult<XmlElement> {
 
     let mut entities: HashMap<String, String> = HashMap::new();
     let mut budget: i64 = 200_000_i64.saturating_add((text.len() as i64).saturating_mul(20));
-    let mut stack: Vec<(XmlElement, Vec<String>)> = Vec::new();
+    let mut stack: Vec<(XmlElement, Vec<String>, String)> = Vec::new();
     let mut root: Option<XmlElement> = None;
+
+    let flush_text_run = |texts: &mut Vec<String>, cur_run: &mut String| {
+        if !cur_run.is_empty() {
+            let trimmed = cur_run.trim();
+            if !trimmed.is_empty() {
+                texts.push(trimmed.to_string());
+            }
+            cur_run.clear();
+        }
+    };
 
     loop {
         let pos = reader.buffer_position() as usize;
         match reader.read_event() {
             Ok(Event::DocType(dt)) => {
-                let raw = String::from_utf8_lossy(dt.as_ref());
-                inspect_doctype(&raw, &mut entities)?;
+                inspect_doctype(dt.as_ref(), &mut entities)?;
             }
             Ok(Event::Start(e)) => {
                 if stack.len() >= 512 {
                     return Err(AppError::malicious("XML 嵌套层级超过 512 层安全上限"));
                 }
-                let tag_full = String::from_utf8_lossy(e.name().as_ref()).into_owned();
-                let tag = strip_ns(&tag_full).to_string();
+                if let Some((_, texts, cur_run)) = stack.last_mut() {
+                    flush_text_run(texts, cur_run);
+                }
+                let tag = strip_ns(e.name().as_ref()).to_string();
                 let attrs = read_attrs(&e, &entities, &mut budget)?;
                 stack.push((
                     XmlElement {
@@ -202,11 +211,11 @@ pub fn parse_xml_tree(text: &str) -> AppResult<XmlElement> {
                         text: String::new(),
                     },
                     Vec::new(),
+                    String::new(),
                 ));
             }
             Ok(Event::Empty(e)) => {
-                let tag_full = String::from_utf8_lossy(e.name().as_ref()).into_owned();
-                let tag = strip_ns(&tag_full).to_string();
+                let tag = strip_ns(e.name().as_ref()).to_string();
                 let attrs = read_attrs(&e, &entities, &mut budget)?;
                 let el = XmlElement {
                     tag,
@@ -214,34 +223,36 @@ pub fn parse_xml_tree(text: &str) -> AppResult<XmlElement> {
                     children: Vec::new(),
                     text: String::new(),
                 };
-                if let Some((parent, _)) = stack.last_mut() {
+                if let Some((parent, texts, cur_run)) = stack.last_mut() {
+                    flush_text_run(texts, cur_run);
                     parent.children.push(el);
                 } else {
                     root = Some(el);
                 }
             }
             Ok(Event::Text(t)) => {
-                if let Some((_, texts)) = stack.last_mut() {
-                    let raw = String::from_utf8_lossy(t.as_ref());
-                    let decoded = decode_xml_entities(&raw, &entities, &mut budget, 0)?;
-                    let trimmed = decoded.trim();
-                    if !trimmed.is_empty() {
-                        texts.push(trimmed.to_string());
-                    }
+                if let Some((_, _, cur_run)) = stack.last_mut() {
+                    let decoded = decode_xml_entities(t.as_ref(), &entities, &mut budget, 0)?;
+                    cur_run.push_str(&decoded);
+                }
+            }
+            Ok(Event::GeneralRef(gr)) => {
+                if let Some((_, _, cur_run)) = stack.last_mut() {
+                    let token = format!("&{};", gr.as_ref());
+                    let decoded = decode_xml_entities(&token, &entities, &mut budget, 0)?;
+                    cur_run.push_str(&decoded);
                 }
             }
             Ok(Event::CData(c)) => {
-                if let Some((_, texts)) = stack.last_mut() {
-                    let s = String::from_utf8_lossy(c.as_ref()).trim().to_string();
-                    if !s.is_empty() {
-                        texts.push(s);
-                    }
+                if let Some((_, _, cur_run)) = stack.last_mut() {
+                    cur_run.push_str(c.as_ref());
                 }
             }
             Ok(Event::End(_)) => {
-                if let Some((mut el, texts)) = stack.pop() {
+                if let Some((mut el, mut texts, mut cur_run)) = stack.pop() {
+                    flush_text_run(&mut texts, &mut cur_run);
                     el.text = texts.join(" ").trim().to_string();
-                    if let Some((parent, _)) = stack.last_mut() {
+                    if let Some((parent, _, _)) = stack.last_mut() {
                         parent.children.push(el);
                     } else {
                         root = Some(el);
@@ -303,7 +314,11 @@ impl XmlTableBuilder {
         &mut self.tables[idx].1
     }
 
-    fn add_record(&mut self, el: &XmlElement, parent_ref: Option<&(String, String)>) -> AppResult<()> {
+    fn add_record(
+        &mut self,
+        el: &XmlElement,
+        parent_ref: Option<&(String, String)>,
+    ) -> AppResult<()> {
         let mut row_order: Vec<String> = Vec::new();
         let mut row: HashMap<String, String> = HashMap::new();
         let mut put = |k: String, v: String| {
@@ -336,11 +351,12 @@ impl XmlTableBuilder {
         let mut nested: Vec<&XmlElement> = Vec::new();
         for child in &el.children {
             // Support <Field name="...">val</Field> round-trip encoding from text_writers.rs
-            if child.tag == "Field" && child.children.is_empty() {
-                if let Some((_, field_name)) = child.attrs.iter().find(|(k, _)| k == "name") {
-                    put(field_name.clone(), child.text.clone());
-                    continue;
-                }
+            if child.tag == "Field"
+                && child.children.is_empty()
+                && let Some((_, field_name)) = child.attrs.iter().find(|(k, _)| k == "name")
+            {
+                put(field_name.clone(), child.text.clone());
+                continue;
             }
             for (k, v) in &child.attrs {
                 put(format!("{}@{k}", child.tag), v.clone());
@@ -379,12 +395,21 @@ impl XmlTableBuilder {
         let key_attr = el
             .attrs
             .iter()
-            .find(|(k, _)| matches!(k.to_ascii_lowercase().as_str(), "id" | "key" | "code" | "name"))
+            .find(|(k, _)| {
+                matches!(
+                    k.to_ascii_lowercase().as_str(),
+                    "id" | "key" | "code" | "name"
+                )
+            })
             .or_else(|| el.attrs.first());
         let next_ref = key_attr.map(|(k, v)| (format!("{}.{k}", el.tag), v.clone()));
 
         for child in nested {
-            self.visit(child, next_ref.as_ref(), &format!("{}.{}", el.tag, child.tag))?;
+            self.visit(
+                child,
+                next_ref.as_ref(),
+                &format!("{}.{}", el.tag, child.tag),
+            )?;
         }
         Ok(())
     }
@@ -588,7 +613,11 @@ pub fn parse_xsd_sheets(text: &str) -> AppResult<Vec<NormalizedSheet>> {
                     };
                     let use_val = {
                         let v = get_attr(node, "use");
-                        if v.is_empty() { "optional".to_string() } else { v }
+                        if v.is_empty() {
+                            "optional".to_string()
+                        } else {
+                            v
+                        }
                     };
                     let def_val = get_attr(node, "default");
                     attributes.push(vec![name, parent_scope.to_string(), typ, use_val, def_val]);
@@ -609,7 +638,11 @@ pub fn parse_xsd_sheets(text: &str) -> AppResult<Vec<NormalizedSheet>> {
                     .find(|c| c.tag == "field")
                     .map(|c| get_attr(c, "xpath"))
                     .unwrap_or_default();
-                let refer = if is_ref { get_attr(node, "refer") } else { String::new() };
+                let refer = if is_ref {
+                    get_attr(node, "refer")
+                } else {
+                    String::new()
+                };
                 constraints.push(vec![
                     name,
                     if is_ref {
@@ -717,7 +750,9 @@ pub fn parse_xsd_sheets(text: &str) -> AppResult<Vec<NormalizedSheet>> {
         });
     }
     if sheets.is_empty() {
-        return Err(AppError::invalid_input("XSD 中未检测到元素、属性或类型定义"));
+        return Err(AppError::invalid_input(
+            "XSD 中未检测到元素、属性或类型定义",
+        ));
     }
     Ok(sheets)
 }

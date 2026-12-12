@@ -12,10 +12,10 @@ use duckdb::Connection;
 
 use crate::engine::ingest::emit_progress;
 use crate::engine::query_builder::build_query_parts;
-use crate::engine::schema::{resolve_sheet, ResolvedSheet};
+use crate::engine::schema::{ResolvedSheet, resolve_sheet};
 use crate::error::{AppError, AppResult};
 use crate::export::pdf_typst::{
-    compile_report_to_pdf_bytes, open_native_pdf_print_preview, CompiledReportData,
+    CompiledReportData, compile_report_to_pdf_bytes, open_native_pdf_print_preview,
 };
 use crate::export::text_writers::{
     sanitize_xml_tag, write_csv_header, write_csv_row, write_json_end, write_json_row,
@@ -200,9 +200,8 @@ where
                 wb.write_sheet_streaming(custom_name, &sheet.headers, value_mode, |emit_row| {
                     stream_sheet_rows(conn, sheet, value_mode, guard, |offset, rows| {
                         for (i, r) in rows.iter().enumerate() {
-                            let excel_row = (offset as u32)
-                                .saturating_add(i as u32)
-                                .saturating_add(1);
+                            let excel_row =
+                                (offset as u32).saturating_add(i as u32).saturating_add(1);
                             emit_row(excel_row, r)?;
                         }
                         written_total += rows.len() as u64;
@@ -399,13 +398,13 @@ where
     }
 
     // Re-verify final destination is not a symlink right before atomic rename
-    if let Ok(meta) = fs::symlink_metadata(&final_path) {
-        if meta.file_type().is_symlink() {
-            let _ = fs::remove_file(&tmp_path);
-            return Err(AppError::permission_denied(
-                "检测到目标文件为符号链接，已取消落盘",
-            ));
-        }
+    if let Ok(meta) = fs::symlink_metadata(&final_path)
+        && meta.file_type().is_symlink()
+    {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(AppError::permission_denied(
+            "检测到目标文件为符号链接，已取消落盘",
+        ));
     }
 
     let bytes_written = fs::metadata(&tmp_path).map(|m| m.len()).unwrap_or(0);
@@ -429,7 +428,11 @@ pub fn compute_kpi_metrics(
     let mut results = Vec::with_capacity(items.len());
     for item in items {
         guard.check_cancelled()?;
-        let sheet = resolve_sheet(conn, &item.sheet_id, item.use_working_steps.unwrap_or(false))?;
+        let sheet = resolve_sheet(
+            conn,
+            &item.sheet_id,
+            item.use_working_steps.unwrap_or(false),
+        )?;
         let Some(col_idx) = sheet.headers.iter().position(|h| h == &item.col) else {
             results.push(KpiMetricResult {
                 id: item.id.clone(),
@@ -495,11 +498,7 @@ fn format_thousands_i64(n: i64) -> String {
     let neg = n < 0;
     let s = n.unsigned_abs().to_string();
     let grouped = insert_commas(&s);
-    if neg {
-        format!("-{grouped}")
-    } else {
-        grouped
-    }
+    if neg { format!("-{grouped}") } else { grouped }
 }
 
 fn format_thousands_f64(n: f64) -> String {
@@ -622,10 +621,10 @@ where
                 let row: Vec<String> = col_indices
                     .iter()
                     .map(|&ci| {
-                        if *value_mode == ValueMode::Excel {
-                            if let Some(d) = pr.display.as_ref().and_then(|m| m.get(&ci)) {
-                                return d.clone();
-                            }
+                        if *value_mode == ValueMode::Excel
+                            && let Some(d) = pr.display.as_ref().and_then(|m| m.get(&ci))
+                        {
+                            return d.clone();
                         }
                         pr.cells.get(ci).cloned().unwrap_or_default()
                     })

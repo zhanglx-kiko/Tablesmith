@@ -1,13 +1,13 @@
 use std::collections::HashMap;
 use std::time::Instant;
 
-use duckdb::types::Value as DuckValue;
 use duckdb::Connection;
+use duckdb::types::Value as DuckValue;
 
 use crate::engine::pool::{DbPool, TempTableGuard};
 use crate::engine::schema::{
-    count_active_edits, count_sheet_steps, create_data_table_sql, create_meta_table_sql,
-    sheet_meta_table, sheet_raw_table, MAX_CELL_BYTES, MAX_COLUMNS, MAX_ROWS,
+    MAX_CELL_BYTES, MAX_COLUMNS, MAX_ROWS, count_active_edits, count_sheet_steps,
+    create_data_table_sql, create_meta_table_sql, sheet_meta_table, sheet_raw_table,
 };
 use crate::error::{AppError, AppResult};
 use crate::ops::numeric_date::{parse_date_cell, parse_numeric_cell};
@@ -49,14 +49,14 @@ pub fn profile_columns(
 
         let mut idx = 0usize;
         while idx < rows.len() && filled < 500 {
-            if let Some(val) = rows[idx].get(col) {
-                if !val.trim().is_empty() {
-                    filled += 1;
-                    if parse_numeric_cell(val).is_some() {
-                        num_ok += 1;
-                    } else if parse_date_cell(val).is_some() {
-                        date_ok += 1;
-                    }
+            if let Some(val) = rows[idx].get(col)
+                && !val.trim().is_empty()
+            {
+                filled += 1;
+                if parse_numeric_cell(val).is_some() {
+                    num_ok += 1;
+                } else if parse_date_cell(val).is_some() {
+                    date_ok += 1;
                 }
             }
             idx += step;
@@ -67,17 +67,17 @@ pub fn profile_columns(
             num_ok = 0;
             date_ok = 0;
             for row in rows {
-                if let Some(val) = row.get(col) {
-                    if !val.trim().is_empty() {
-                        filled += 1;
-                        if parse_numeric_cell(val).is_some() {
-                            num_ok += 1;
-                        } else if parse_date_cell(val).is_some() {
-                            date_ok += 1;
-                        }
-                        if filled >= 500 {
-                            break;
-                        }
+                if let Some(val) = row.get(col)
+                    && !val.trim().is_empty()
+                {
+                    filled += 1;
+                    if parse_numeric_cell(val).is_some() {
+                        num_ok += 1;
+                    } else if parse_date_cell(val).is_some() {
+                        date_ok += 1;
+                    }
+                    if filled >= 500 {
+                        break;
                     }
                 }
             }
@@ -106,7 +106,9 @@ pub fn profile_duckdb_table(
     table_name: &str,
     col_count: usize,
 ) -> AppResult<(Vec<ColumnProfile>, Vec<CompanionFlags>)> {
-    let total: i64 = conn.query_row(&format!("SELECT COUNT(*) FROM {table_name}"), [], |r| r.get(0))?;
+    let total: i64 = conn.query_row(&format!("SELECT COUNT(*) FROM {table_name}"), [], |r| {
+        r.get(0)
+    })?;
     if total <= 0 || col_count == 0 {
         return Ok((
             vec![ColumnProfile::Text; col_count],
@@ -273,7 +275,9 @@ where
                                 "ingesting",
                                 processed_total,
                                 Some(total_rows_all),
-                                format!("正在入库「{sheet_name}」（{processed_total} / {total_rows_all} 行）…"),
+                                format!(
+                                    "正在入库「{sheet_name}」（{processed_total} / {total_rows_all} 行）…"
+                                ),
                                 false,
                             );
                         }
@@ -437,23 +441,31 @@ pub fn load_workspace_snapshot(pool: &DbPool, conn: &Connection) -> AppResult<Wo
         let mut sh_stmt = conn.prepare(
             "SELECT sheet_id, name, CAST(headers AS VARCHAR), CAST(column_profiles AS VARCHAR), CAST(pivot_col_meta AS VARCHAR), row_count, has_display, has_formulas FROM sheets WHERE dataset_id = ? ORDER BY ordinal ASC",
         )?;
-        type SheetDbRow = (String, String, String, String, Option<String>, i64, bool, bool);
-        let sh_rows: Vec<SheetDbRow> =
-            sh_stmt
-                .query_map([&dataset_id], |r| {
-                    Ok((
-                        r.get(0)?,
-                        r.get(1)?,
-                        r.get(2)?,
-                        r.get(3)?,
-                        r.get(4)?,
-                        r.get(5)?,
-                        r.get(6)?,
-                        r.get(7)?,
-                    ))
-                })?
-                .filter_map(Result::ok)
-                .collect();
+        type SheetDbRow = (
+            String,
+            String,
+            String,
+            String,
+            Option<String>,
+            i64,
+            bool,
+            bool,
+        );
+        let sh_rows: Vec<SheetDbRow> = sh_stmt
+            .query_map([&dataset_id], |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                    r.get(6)?,
+                    r.get(7)?,
+                ))
+            })?
+            .filter_map(Result::ok)
+            .collect();
 
         let mut sheets = Vec::with_capacity(sh_rows.len());
         for (sheet_id, name, h_json, p_json, pivot_json, row_count, has_display, has_formulas) in

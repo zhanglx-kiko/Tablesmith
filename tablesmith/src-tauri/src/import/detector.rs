@@ -1,4 +1,4 @@
-use encoding_rs::{Encoding, GB18030, UTF_16BE, UTF_16LE, UTF_8};
+use encoding_rs::{Encoding, GB18030, UTF_8, UTF_16BE, UTF_16LE};
 
 use crate::error::{AppError, AppResult};
 use crate::import::bounded_io::{OLE_MAGIC, ZIP_MAGIC};
@@ -46,7 +46,8 @@ pub fn is_ole_magic(head: &[u8]) -> bool {
 pub fn looks_like_html_table(text: &str) -> bool {
     let sample: String = text.chars().take(4096).collect();
     let lower = sample.to_ascii_lowercase();
-    lower.contains("<table") && (lower.contains("<tr") || lower.contains("<td") || lower.contains("<th"))
+    lower.contains("<table")
+        && (lower.contains("<tr") || lower.contains("<td") || lower.contains("<th"))
 }
 
 pub fn looks_like_spreadsheetml(text: &str) -> bool {
@@ -86,19 +87,19 @@ fn declared_markup_encoding(bytes: &[u8]) -> Option<&'static Encoding> {
     let head = String::from_utf8_lossy(&bytes[..bytes.len().min(1024)]);
     let trimmed = head.trim_start();
     // XML `<?xml ... encoding="..." ?>`
-    if trimmed.starts_with("<?xml") {
-        if let Some(end) = trimmed.find("?>") {
-            let decl = &trimmed[..end];
-            if let Some(idx) = decl.find("encoding") {
-                let rest = decl[idx + "encoding".len()..]
-                    .trim_start()
-                    .strip_prefix('=')?
-                    .trim_start();
-                let quote = rest.chars().next()?;
-                if quote == '"' || quote == '\'' {
-                    let label = rest[1..].split(quote).next()?;
-                    return Encoding::for_label(label.as_bytes());
-                }
+    if trimmed.starts_with("<?xml")
+        && let Some(end) = trimmed.find("?>")
+    {
+        let decl = &trimmed[..end];
+        if let Some(idx) = decl.find("encoding") {
+            let rest = decl[idx + "encoding".len()..]
+                .trim_start()
+                .strip_prefix('=')?
+                .trim_start();
+            let quote = rest.chars().next()?;
+            if quote == '"' || quote == '\'' {
+                let label = rest[1..].split(quote).next()?;
+                return Encoding::for_label(label.as_bytes());
             }
         }
     }

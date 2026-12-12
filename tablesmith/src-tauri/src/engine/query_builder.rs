@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
-use duckdb::types::Value as DuckValue;
 use duckdb::Connection;
+use duckdb::types::Value as DuckValue;
 
 use crate::engine::schema::ResolvedSheet;
 use crate::error::{AppError, AppResult};
@@ -45,9 +45,13 @@ impl SheetQueryParts {
             .is_some_and(|f| f.has_num);
         if sheet.edits_table.is_some() {
             if has_num {
-                format!("CASE WHEN e_{col_idx}.row_id IS NOT NULL THEN e_{col_idx}.num ELSE s.n_{col_idx} END")
+                format!(
+                    "CASE WHEN e_{col_idx}.row_id IS NOT NULL THEN e_{col_idx}.num ELSE s.n_{col_idx} END"
+                )
             } else {
-                format!("CASE WHEN e_{col_idx}.row_id IS NOT NULL THEN e_{col_idx}.num ELSE ts_parse_num(s.c_{col_idx}) END")
+                format!(
+                    "CASE WHEN e_{col_idx}.row_id IS NOT NULL THEN e_{col_idx}.num ELSE ts_parse_num(s.c_{col_idx}) END"
+                )
             }
         } else if has_num {
             format!("s.n_{col_idx}")
@@ -63,9 +67,13 @@ impl SheetQueryParts {
             .is_some_and(|f| f.has_date);
         if sheet.edits_table.is_some() {
             if has_date {
-                format!("CASE WHEN e_{col_idx}.row_id IS NOT NULL THEN e_{col_idx}.dt ELSE s.d_{col_idx} END")
+                format!(
+                    "CASE WHEN e_{col_idx}.row_id IS NOT NULL THEN e_{col_idx}.dt ELSE s.d_{col_idx} END"
+                )
             } else {
-                format!("CASE WHEN e_{col_idx}.row_id IS NOT NULL THEN e_{col_idx}.dt ELSE ts_parse_date(s.c_{col_idx}) END")
+                format!(
+                    "CASE WHEN e_{col_idx}.row_id IS NOT NULL THEN e_{col_idx}.dt ELSE ts_parse_date(s.c_{col_idx}) END"
+                )
             }
         } else if has_date {
             format!("s.d_{col_idx}")
@@ -302,9 +310,8 @@ pub fn build_query_parts(
                         predicates.push(format!("({num_expr} IS NOT NULL AND {num_expr} {cmp} ?)"));
                         parts.params.push(DuckValue::Double(n));
                     } else if let Some(ms) = parse_date_cell(val) {
-                        predicates.push(format!(
-                            "({date_expr} IS NOT NULL AND {date_expr} {cmp} ?)"
-                        ));
+                        predicates
+                            .push(format!("({date_expr} IS NOT NULL AND {date_expr} {cmp} ?)"));
                         parts.params.push(DuckValue::BigInt(ms));
                     } else {
                         predicates.push("FALSE".to_string());
@@ -599,11 +606,10 @@ pub fn query_distinct_values(
         "{}SELECT COUNT(DISTINCT {expr}) {}{}",
         parts.cte, parts.from_joins, search_where
     );
-    let total_distinct: i64 = conn.query_row(
-        &count_sql,
-        duckdb::params_from_iter(params.iter()),
-        |r| r.get(0),
-    )?;
+    let total_distinct: i64 =
+        conn.query_row(&count_sql, duckdb::params_from_iter(params.iter()), |r| {
+            r.get(0)
+        })?;
     let total_distinct = total_distinct.max(0) as u64;
 
     let mut list_params = params;
@@ -683,7 +689,10 @@ pub fn search_in_sheet(
     let meta_set: HashSet<usize> = extra_meta.into_iter().collect();
 
     let mut select_cols = Vec::with_capacity(target_cols.len() + 2);
-    select_cols.push(format!("ROW_NUMBER() OVER ({}) - 1 AS __view_idx", parts.order_by.trim()));
+    select_cols.push(format!(
+        "ROW_NUMBER() OVER ({}) - 1 AS __view_idx",
+        parts.order_by.trim()
+    ));
     select_cols.push("s.__row_id".to_string());
     for &c in &target_cols {
         select_cols.push(parts.eff_shown(sheet, c, search_value_mode, &meta_set));
@@ -711,7 +720,10 @@ pub fn search_in_sheet(
         target_cols
             .iter()
             .enumerate()
-            .map(|(i, &c)| format!("{} AS __sc_{i}", parts.eff_shown(sheet, c, search_value_mode, &meta_set)))
+            .map(|(i, &c)| format!(
+                "{} AS __sc_{i}",
+                parts.eff_shown(sheet, c, search_value_mode, &meta_set)
+            ))
             .collect::<Vec<_>>()
             .join(", "),
         parts.from_joins,
@@ -824,7 +836,11 @@ pub fn copy_range(
 
     if selected_cols.is_empty() {
         return Ok(CopyRangeResult {
-            tsv: if stats_only { None } else { Some(String::new()) },
+            tsv: if stats_only {
+                None
+            } else {
+                Some(String::new())
+            },
             stats_truncated: false,
             stats: RangeStats {
                 count: 0,
@@ -858,12 +874,12 @@ pub fn copy_range(
         });
     }
 
-    let extra_meta = if value_mode == ValueMode::Excel && sheet.has_display && sheet.meta_table.is_some()
-    {
-        selected_cols.clone()
-    } else {
-        Vec::new()
-    };
+    let extra_meta =
+        if value_mode == ValueMode::Excel && sheet.has_display && sheet.meta_table.is_some() {
+            selected_cols.clone()
+        } else {
+            Vec::new()
+        };
     let parts = build_query_parts(
         sheet,
         sort_model,

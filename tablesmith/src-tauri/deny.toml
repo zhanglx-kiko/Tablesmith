@@ -1,12 +1,24 @@
+[graph]
+targets = [
+    { triple = "x86_64-pc-windows-msvc" },
+    { triple = "aarch64-apple-darwin" },
+]
+
 [advisories]
 version = 2
-ignore = []
+ignore = [
+    { id = "RUSTSEC-2026-0194", reason = "Transitive via typst 0.15.1 -> hayagriva 0.10.1 -> citationberg 0.7.0 (pinned to quick-xml ^0.38.1). Tablesmith direct XML parser is upgraded to quick-xml 0.42.0, and SandboxedReportWorld blocks all external file/CSL reads so citationberg XML parsing is unreachable. Remove once typst/citationberg upgrades quick-xml >= 0.41." },
+    { id = "RUSTSEC-2026-0195", reason = "Transitive via typst 0.15.1 -> hayagriva 0.10.1 -> citationberg 0.7.0 (pinned to quick-xml ^0.38.1). Unreachable inside SandboxedReportWorld (no CSL bibliography NsReader execution). Remove once typst/citationberg upgrades quick-xml >= 0.41." },
+    { id = "RUSTSEC-2026-0543", reason = "Informational unmaintained notice on chrono 0.4.46 (not a security vulnerability); required transitively by duckdb 1.20001.0 -> arrow 60.2.0 and calamine 0.40.0. Re-evaluate when arrow and calamine migrate to jiff/time." },
+]
 
 [licenses]
 version = 2
+private = { ignore = true }
 allow = [
     "MIT",
     "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
     "BSD-2-Clause",
     "BSD-3-Clause",
     "ISC",
@@ -17,6 +29,7 @@ allow = [
     "BSL-1.0",
     "CC0-1.0",
     "0BSD",
+    "CDLA-Permissive-2.0",
     "MPL-2.0",
 ]
 confidence-threshold = 0.8

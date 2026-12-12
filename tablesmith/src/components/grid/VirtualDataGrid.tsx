@@ -9,21 +9,24 @@ import React, {
   useState,
 } from 'react';
 import { AgGridReact } from 'ag-grid-react';
-import type {
-  CellClassParams,
-  CellClickedEvent,
-  CellContextMenuEvent,
-  CellDoubleClickedEvent,
-  CellMouseDownEvent,
-  CellMouseOverEvent,
-  CellValueChangedEvent,
-  ColDef,
-  GridApi,
-  GridReadyEvent,
-  IDatasource,
-  IGetRowsParams,
-  RowClassParams,
-  SortChangedEvent,
+import {
+  colorSchemeDark,
+  colorSchemeLight,
+  themeQuartz,
+  type CellClassParams,
+  type CellClickedEvent,
+  type CellContextMenuEvent,
+  type CellDoubleClickedEvent,
+  type CellMouseDownEvent,
+  type CellMouseOverEvent,
+  type CellValueChangedEvent,
+  type ColDef,
+  type GridApi,
+  type GridReadyEvent,
+  type IDatasource,
+  type IGetRowsParams,
+  type RowClassParams,
+  type SortChangedEvent,
 } from 'ag-grid-community';
 import { Filter, Pin, PinOff } from 'lucide-react';
 import { copySheetRange, querySheetPage, unpackAppError } from '../../ipc/client';
@@ -674,16 +677,68 @@ const VirtualDataGrid = forwardRef<VirtualDataGridHandle, VirtualDataGridProps>(
     const headerHeight = Math.round(38 * (tableZoom / 100));
     const fontSize = Math.round(13 * (tableZoom / 100));
 
+    const gridTheme = useMemo(() => {
+      const base = themeQuartz.withPart(isDark ? colorSchemeDark : colorSchemeLight);
+      return base.withParams(
+        isDark
+          ? {
+              backgroundColor: '#0e1524',
+              foregroundColor: '#f1f5f9',
+              textColor: '#f1f5f9',
+              chromeBackgroundColor: '#162032',
+              headerBackgroundColor: '#162032',
+              headerTextColor: '#e2e8f0',
+              oddRowBackgroundColor: '#0f172a',
+              rowHoverColor: 'rgba(30, 41, 59, 0.65)',
+              selectedRowBackgroundColor: 'rgba(37, 99, 235, 0.28)',
+              borderColor: '#1e293b',
+              columnBorder: { style: 'solid', width: 1, color: '#1e293b' },
+              rowBorder: { style: 'solid', width: 1, color: '#1e293b' },
+              headerColumnBorder: { style: 'solid', width: 1, color: '#334155' },
+              headerColumnResizeHandleColor: '#334155',
+              headerColumnResizeHandleHeight: '68%',
+              headerColumnResizeHandleWidth: 1,
+              accentColor: '#3b82f6',
+              inputBackgroundColor: '#0b0f19',
+              inputBorder: { style: 'solid', width: 1, color: '#334155' },
+              fontSize,
+              rowHeight,
+              headerHeight,
+              wrapperBorderRadius: 0,
+            }
+          : {
+              backgroundColor: '#ffffff',
+              foregroundColor: '#0f172a',
+              textColor: '#0f172a',
+              chromeBackgroundColor: '#f1f5f9',
+              headerBackgroundColor: '#f1f5f9',
+              headerTextColor: '#0f172a',
+              oddRowBackgroundColor: '#fbfcfe',
+              rowHoverColor: '#eff6ff',
+              selectedRowBackgroundColor: '#dbeafe',
+              borderColor: '#e2e8f0',
+              columnBorder: { style: 'solid', width: 1, color: '#e2e8f0' },
+              rowBorder: { style: 'solid', width: 1, color: '#e2e8f0' },
+              headerColumnBorder: { style: 'solid', width: 1, color: '#cbd5e1' },
+              headerColumnResizeHandleColor: '#cbd5e1',
+              headerColumnResizeHandleHeight: '68%',
+              headerColumnResizeHandleWidth: 1,
+              accentColor: '#2563eb',
+              inputBackgroundColor: '#ffffff',
+              inputBorder: { style: 'solid', width: 1, color: '#cbd5e1' },
+              fontSize,
+              rowHeight,
+              headerHeight,
+              wrapperBorderRadius: 0,
+            },
+      );
+    }, [isDark, fontSize, rowHeight, headerHeight]);
+
     return (
-      <div
-        className="relative w-full h-full overflow-hidden"
-        style={{ ['--ag-font-size' as string]: `${fontSize}px` }}
-      >
-        <div
-          className={`w-full h-full ${isDark ? 'ag-theme-alpine ag-theme-alpine-dark' : 'ag-theme-alpine'}`}
-        >
+      <div className="relative w-full h-full overflow-hidden">
+        <div className="w-full h-full">
           <AgGridReact<PageRow>
-            theme="legacy"
+            theme={gridTheme}
             rowModelType="infinite"
             columnDefs={columnDefs}
             defaultColDef={defaultColDef}

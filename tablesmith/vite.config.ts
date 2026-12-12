@@ -1,14 +1,19 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
+import tailwindcss from "@tailwindcss/vite";
 import path from "path";
 
-// https://vitejs.dev/config/
+// https://vite.dev/config/
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), tailwindcss()],
   resolve: {
     alias: {
-      "@": path.resolve(__dirname, "./src"),
+      "@": path.resolve(import.meta.dirname, "./src"),
     },
+  },
+  build: {
+    // Aligned with Windows WebView2 Evergreen & macOS 13.3 (Safari 16.4) baseline
+    target: ["chrome120", "edge120", "safari16.4"],
   },
   // prevent vite from obscuring rust errors
   clearScreen: false,

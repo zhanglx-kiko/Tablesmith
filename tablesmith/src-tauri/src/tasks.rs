@@ -99,13 +99,13 @@ impl TaskRegistry {
         if task_id.is_empty() {
             return;
         }
-        if let Ok(mut guard) = self.inner.lock() {
-            if let Some(entry) = guard.active.get_mut(task_id) {
-                if entry.token.is_cancelled() {
-                    handle.interrupt();
-                } else {
-                    entry.interrupt = Some(handle);
-                }
+        if let Ok(mut guard) = self.inner.lock()
+            && let Some(entry) = guard.active.get_mut(task_id)
+        {
+            if entry.token.is_cancelled() {
+                handle.interrupt();
+            } else {
+                entry.interrupt = Some(handle);
             }
         }
     }
@@ -188,7 +188,10 @@ mod tests {
         assert!(reg.cancel("t-pre-1"));
         let res = reg.register("t-pre-1");
         assert!(res.is_err());
-        assert_eq!(res.err().map(|e| e.code), Some(crate::error::AppErrorCode::Cancelled));
+        assert_eq!(
+            res.err().map(|e| e.code),
+            Some(crate::error::AppErrorCode::Cancelled)
+        );
     }
 
     #[test]

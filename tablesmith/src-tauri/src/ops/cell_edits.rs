@@ -1,8 +1,8 @@
 use duckdb::Connection;
 
 use crate::engine::schema::{
-    count_active_edits, ensure_edits_table, resolve_sheet, sheet_edits_table, sheet_raw_table,
-    table_exists, MAX_CELL_BYTES,
+    MAX_CELL_BYTES, count_active_edits, ensure_edits_table, resolve_sheet, sheet_edits_table,
+    sheet_raw_table, table_exists,
 };
 use crate::error::{AppError, AppResult};
 use crate::ops::numeric_date::{parse_date_cell, parse_numeric_cell};
@@ -144,7 +144,16 @@ pub fn undo_cell_edit_op(conn: &Connection, sheet_id: &str) -> AppResult<UndoCel
                  FROM {edits_tbl} WHERE status = 'active' ORDER BY edit_id DESC LIMIT 1"
             ),
             [],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
+            |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                ))
+            },
         )
         .ok();
 
@@ -200,7 +209,16 @@ pub fn redo_cell_edit_op(conn: &Connection, sheet_id: &str) -> AppResult<RedoCel
                  FROM {edits_tbl} WHERE status = 'undone' ORDER BY edit_id ASC LIMIT 1"
             ),
             [],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
+            |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                ))
+            },
         )
         .ok();
 

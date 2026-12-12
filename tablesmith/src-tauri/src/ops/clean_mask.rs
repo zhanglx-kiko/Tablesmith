@@ -1,12 +1,12 @@
 use std::collections::{HashMap, HashSet};
 
-use duckdb::types::Value as DuckValue;
 use duckdb::Connection;
+use duckdb::types::Value as DuckValue;
 
 use crate::engine::ingest::profile_duckdb_table;
 use crate::engine::query_builder::build_query_parts;
 use crate::engine::schema::{
-    create_data_table_sql, create_meta_table_sql, ResolvedSheet, MAX_COLUMNS,
+    MAX_COLUMNS, ResolvedSheet, create_data_table_sql, create_meta_table_sql,
 };
 use crate::error::{AppError, AppResult};
 use crate::ops::expr_ast::compile_expression_to_sql;
@@ -92,8 +92,9 @@ pub fn finalize_snapshot_from_staging(
         select_cols.join(", ")
     ))?;
 
-    let rows_after: i64 =
-        conn.query_row(&format!("SELECT COUNT(*) FROM {snap_tbl}"), [], |r| r.get(0))?;
+    let rows_after: i64 = conn.query_row(&format!("SELECT COUNT(*) FROM {snap_tbl}"), [], |r| {
+        r.get(0)
+    })?;
 
     // Carry over untouched sparse display/formula records when mapping is provided
     let mut snapshot_meta_table = None;
@@ -102,50 +103,47 @@ pub fn finalize_snapshot_from_staging(
 
     if let (Some(src_meta), Some(map_tbl), Some(col_map)) =
         (source_meta_table, row_id_mapping_table, col_mapping)
+        && !col_map.is_empty()
     {
-        if !col_map.is_empty() {
-            let meta_tbl = format!("stm_{snap_id}");
-            conn.execute_batch(&create_meta_table_sql(&meta_tbl)?)?;
+        let meta_tbl = format!("stm_{snap_id}");
+        conn.execute_batch(&create_meta_table_sql(&meta_tbl)?)?;
 
-            // Build VALUES list for (old_col, new_col) mapping
-            let col_values: Vec<String> = col_map
-                .iter()
-                .map(|(new_c, old_c)| format!("({old_c}, {new_c})"))
-                .collect();
+        // Build VALUES list for (old_col, new_col) mapping
+        let col_values: Vec<String> = col_map
+            .iter()
+            .map(|(new_c, old_c)| format!("({old_c}, {new_c})"))
+            .collect();
 
-            let exclude_edits = if let Some(ed) = source_edits_table {
-                format!(
-                    "AND NOT EXISTS (SELECT 1 FROM {ed} e WHERE e.status = 'active' AND e.row_id = m.row_id AND e.col_idx = m.col_idx)"
-                )
-            } else {
-                String::new()
-            };
+        let exclude_edits = if let Some(ed) = source_edits_table {
+            format!(
+                "AND NOT EXISTS (SELECT 1 FROM {ed} e WHERE e.status = 'active' AND e.row_id = m.row_id AND e.col_idx = m.col_idx)"
+            )
+        } else {
+            String::new()
+        };
 
-            let sql = format!(
-                "INSERT INTO {meta_tbl} (row_id, col_idx, display_text, formula_text)
+        let sql = format!(
+            "INSERT INTO {meta_tbl} (row_id, col_idx, display_text, formula_text)
                  SELECT rm.new_row_id, cm.new_col, m.display_text, m.formula_text
                  FROM {src_meta} m
                  JOIN {map_tbl} rm ON rm.old_row_id = m.row_id
                  JOIN (VALUES {}) AS cm(old_col, new_col) ON cm.old_col = m.col_idx
                  WHERE 1=1 {exclude_edits};",
-                col_values.join(", ")
-            );
-            conn.execute_batch(&sql)?;
+            col_values.join(", ")
+        );
+        conn.execute_batch(&sql)?;
 
-            let (d_cnt, f_cnt): (i64, i64) = conn.query_row(
-                &format!(
-                    "SELECT COUNT(display_text), COUNT(formula_text) FROM {meta_tbl}"
-                ),
-                [],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )?;
-            if d_cnt > 0 || f_cnt > 0 {
-                has_display = d_cnt > 0;
-                has_formulas = f_cnt > 0;
-                snapshot_meta_table = Some(meta_tbl);
-            } else {
-                let _ = conn.execute(&format!("DROP TABLE IF EXISTS {meta_tbl}"), []);
-            }
+        let (d_cnt, f_cnt): (i64, i64) = conn.query_row(
+            &format!("SELECT COUNT(display_text), COUNT(formula_text) FROM {meta_tbl}"),
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        if d_cnt > 0 || f_cnt > 0 {
+            has_display = d_cnt > 0;
+            has_formulas = f_cnt > 0;
+            snapshot_meta_table = Some(meta_tbl);
+        } else {
+            let _ = conn.execute(&format!("DROP TABLE IF EXISTS {meta_tbl}"), []);
         }
     }
 
@@ -641,7 +639,9 @@ pub fn execute_non_pivot_step(
 
             RecipeStep::Filter { logic, conditions } => {
                 if conditions.is_empty() || conditions.len() > 20 {
-                    return Err(AppError::invalid_input("复合筛选条件数量必须在 1 ~ 20 条之间"));
+                    return Err(AppError::invalid_input(
+                        "复合筛选条件数量必须在 1 ~ 20 条之间",
+                    ));
                 }
                 let mut cond_sqls = Vec::with_capacity(conditions.len());
                 let mut params: Vec<DuckValue> = Vec::new();
@@ -716,7 +716,8 @@ pub fn execute_non_pivot_step(
                                 cond_sqls.push(format!("({dt} IS NOT NULL AND {dt} {sql_op} ?)"));
                             } else {
                                 params.push(DuckValue::Text(val.to_lowercase()));
-                                cond_sqls.push(format!("({raw} <> '' AND lower({raw}) {sql_op} ?)"));
+                                cond_sqls
+                                    .push(format!("({raw} <> '' AND lower({raw}) {sql_op} ?)"));
                             }
                         }
                     }
@@ -794,10 +795,7 @@ pub fn execute_non_pivot_step(
                 }
                 let (new_profiles, new_flags) =
                     crate::engine::ingest::profile_columns(1, &sample_vals);
-                let new_profile = new_profiles
-                    .first()
-                    .copied()
-                    .unwrap_or(ColumnProfile::Text);
+                let new_profile = new_profiles.first().copied().unwrap_or(ColumnProfile::Text);
                 let new_flag = new_flags.first().copied().unwrap_or_default();
 
                 let mut next_headers = source.headers.clone();
@@ -824,11 +822,17 @@ pub fn execute_non_pivot_step(
                     ));
                     outer_cols.push(format!("c_{i}"));
                     if fl.has_num {
-                        inner_cols.push(format!("CAST({} AS DOUBLE) AS n_{i}", parts.eff_num(source, i)));
+                        inner_cols.push(format!(
+                            "CAST({} AS DOUBLE) AS n_{i}",
+                            parts.eff_num(source, i)
+                        ));
                         outer_cols.push(format!("n_{i}"));
                     }
                     if fl.has_date {
-                        inner_cols.push(format!("CAST({} AS BIGINT) AS d_{i}", parts.eff_date(source, i)));
+                        inner_cols.push(format!(
+                            "CAST({} AS BIGINT) AS d_{i}",
+                            parts.eff_date(source, i)
+                        ));
                         outer_cols.push(format!("d_{i}"));
                     }
                 }
@@ -838,7 +842,10 @@ pub fn execute_non_pivot_step(
                 let d_new = format!("d_{col_count}");
 
                 let exec_params: Vec<DuckValue>;
-                if let Some((num_sql, err_sql, pair_params)) = compiled.numeric_direct.filter(|_| new_flag.has_num && !new_flag.has_date) {
+                if let Some((num_sql, err_sql, pair_params)) = compiled
+                    .numeric_direct
+                    .filter(|_| new_flag.has_num && !new_flag.has_date)
+                {
                     inner_cols.push(format!("CAST(({num_sql}) AS DOUBLE) AS __new_n"));
                     inner_cols.push(format!("CAST(({err_sql}) AS VARCHAR) AS __new_err"));
                     outer_cols.push(format!(
@@ -860,7 +867,8 @@ pub fn execute_non_pivot_step(
                         ));
                     }
                     if new_flag.has_date {
-                        outer_cols.push(format!("CAST(ts_parse_date({c_new}) AS BIGINT) AS {d_new}"));
+                        outer_cols
+                            .push(format!("CAST(ts_parse_date({c_new}) AS BIGINT) AS {d_new}"));
                     }
                     exec_params = compiled.params;
                 }
@@ -976,9 +984,8 @@ pub fn execute_non_pivot_step(
                 for name in cols {
                     drop_set.insert(find_col_idx(&source.headers, name)?);
                 }
-                let keep_indices: Vec<usize> = (0..col_count)
-                    .filter(|i| !drop_set.contains(i))
-                    .collect();
+                let keep_indices: Vec<usize> =
+                    (0..col_count).filter(|i| !drop_set.contains(i)).collect();
                 if keep_indices.is_empty() {
                     return Err(AppError::invalid_input("至少需保留 1 列，不能删除全部列"));
                 }
@@ -1016,9 +1023,9 @@ pub fn execute_non_pivot_step(
                 )
             }
 
-            RecipeStep::Pivot { .. } => {
-                Err(AppError::invalid_input("内部路由错误：透视步骤应走 pivot 引擎"))
-            }
+            RecipeStep::Pivot { .. } => Err(AppError::invalid_input(
+                "内部路由错误：透视步骤应走 pivot 引擎",
+            )),
         }
     })();
 
@@ -1058,10 +1065,7 @@ pub fn describe_step_label(step: &RecipeStep) -> (&'static str, String) {
         ),
         RecipeStep::ReplaceText {
             col, find, replace, ..
-        } => (
-            "replaceText",
-            format!("替换「{col}」：{find} → {replace}"),
-        ),
+        } => ("replaceText", format!("替换「{col}」：{find} → {replace}")),
         RecipeStep::SplitColumn { col, new_cols, .. } => (
             "splitColumn",
             format!("拆分「{col}」为 {} 列", new_cols.len()),
@@ -1099,10 +1103,9 @@ pub fn describe_step_label(step: &RecipeStep) -> (&'static str, String) {
             };
             ("mask", format!("脱敏「{col}」（{s}）"))
         }
-        RecipeStep::DeleteColumns { cols } => (
-            "deleteColumns",
-            format!("删除列（{}）", cols.join("、")),
-        ),
+        RecipeStep::DeleteColumns { cols } => {
+            ("deleteColumns", format!("删除列（{}）", cols.join("、")))
+        }
         RecipeStep::Pivot { config } => (
             "pivot",
             format!(

@@ -135,17 +135,16 @@ pub fn parse_json_lossless(text: &str) -> AppResult<JsonVal> {
                             && bytes[*idx + 1] == b'u'
                         {
                             let low_hex = &text[*idx + 2..*idx + 6];
-                            if let Ok(low) = u16::from_str_radix(low_hex, 16) {
-                                if (0xDC00..=0xDFFF).contains(&low) {
-                                    let cp = 0x10000
-                                        + (((code as u32 - 0xD800) << 10)
-                                            | (low as u32 - 0xDC00));
-                                    if let Some(ch) = char::from_u32(cp) {
-                                        out.push(ch);
-                                        *idx += 6;
-                                        run_start = *idx;
-                                        continue;
-                                    }
+                            if let Ok(low) = u16::from_str_radix(low_hex, 16)
+                                && (0xDC00..=0xDFFF).contains(&low)
+                            {
+                                let cp = 0x10000
+                                    + (((code as u32 - 0xD800) << 10) | (low as u32 - 0xDC00));
+                                if let Some(ch) = char::from_u32(cp) {
+                                    out.push(ch);
+                                    *idx += 6;
+                                    run_start = *idx;
+                                    continue;
                                 }
                             }
                         }
@@ -471,15 +470,16 @@ fn flatten_into(
     path: &mut Vec<String>,
     depth: usize,
 ) {
-    if let JsonVal::Object(entries) = value {
-        if depth < FLATTEN_DEPTH && !entries.is_empty() {
-            for (k, child) in entries {
-                path.push(k.clone());
-                flatten_into(target, seen_keys, child, path, depth + 1);
-                path.pop();
-            }
-            return;
+    if let JsonVal::Object(entries) = value
+        && depth < FLATTEN_DEPTH
+        && !entries.is_empty()
+    {
+        for (k, child) in entries {
+            path.push(k.clone());
+            flatten_into(target, seen_keys, child, path, depth + 1);
+            path.pop();
         }
+        return;
     }
     let key = if path.is_empty() {
         vec!["值".to_string()]
@@ -617,7 +617,14 @@ pub fn document_to_sheets(value: &JsonVal, root_name: &str) -> AppResult<Vec<Nor
             let mut meta = Vec::new();
             let mut meta_seen = HashSet::new();
             let mut path = Vec::new();
-            collect_tables(entries, &mut path, 0, &mut tables, &mut meta, &mut meta_seen);
+            collect_tables(
+                entries,
+                &mut path,
+                0,
+                &mut tables,
+                &mut meta,
+                &mut meta_seen,
+            );
             if tables.is_empty() {
                 return Ok(vec![records_to_sheet(
                     root_name.to_string(),
@@ -627,7 +634,11 @@ pub fn document_to_sheets(value: &JsonVal, root_name: &str) -> AppResult<Vec<Nor
 
             let mut sheets = Vec::with_capacity(tables.len() + 1);
             for t in &tables {
-                let last = t.path.last().cloned().unwrap_or_else(|| root_name.to_string());
+                let last = t
+                    .path
+                    .last()
+                    .cloned()
+                    .unwrap_or_else(|| root_name.to_string());
                 let clash = tables
                     .iter()
                     .filter(|other| other.path.last() == t.path.last())
@@ -674,14 +685,11 @@ pub fn parse_json_or_jsonl(
                 if err.code == crate::error::AppErrorCode::MaliciousContent {
                     return Err(err);
                 }
-                let lines: Vec<&str> = trimmed
-                    .lines()
-                    .filter(|l| !l.trim().is_empty())
-                    .collect();
+                let lines: Vec<&str> = trimmed.lines().filter(|l| !l.trim().is_empty()).collect();
                 let looks_jsonl = lines.len() >= 2
-                    && lines
-                        .iter()
-                        .all(|l| l.trim_start().starts_with('{') || l.trim_start().starts_with('['));
+                    && lines.iter().all(|l| {
+                        l.trim_start().starts_with('{') || l.trim_start().starts_with('[')
+                    });
                 if !looks_jsonl {
                     return Err(err);
                 }

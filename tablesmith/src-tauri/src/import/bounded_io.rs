@@ -1,8 +1,8 @@
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read};
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use zip::ZipArchive;
 
@@ -100,7 +100,10 @@ impl<R: Read> Read for BoundedZipReader<R> {
         }
         let n64 = n as u64;
         self.entry_bytes = self.entry_bytes.saturating_add(n64);
-        let new_total = self.total_bytes.fetch_add(n64, Ordering::Relaxed).saturating_add(n64);
+        let new_total = self
+            .total_bytes
+            .fetch_add(n64, Ordering::Relaxed)
+            .saturating_add(n64);
         if self.entry_bytes > self.entry_limit || new_total > self.total_limit {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -111,17 +114,14 @@ impl<R: Read> Read for BoundedZipReader<R> {
     }
 }
 
-pub fn read_bounded_to_vec<R: Read>(
-    reader: R,
-    total_bytes: Arc<AtomicU64>,
-) -> AppResult<Vec<u8>> {
+pub fn read_bounded_to_vec<R: Read>(reader: R, total_bytes: Arc<AtomicU64>) -> AppResult<Vec<u8>> {
     let mut bounded = BoundedZipReader::new(reader, total_bytes);
     let mut out = Vec::new();
     match bounded.read_to_end(&mut out) {
         Ok(_) => Ok(out),
-        Err(e) if e.to_string().contains("ZIP_BOMB_LIMIT_EXCEEDED") => Err(AppError::malicious(
-            "压缩表格解压体积异常膨胀，已安全拦截",
-        )),
+        Err(e) if e.to_string().contains("ZIP_BOMB_LIMIT_EXCEEDED") => {
+            Err(AppError::malicious("压缩表格解压体积异常膨胀，已安全拦截"))
+        }
         Err(e) => Err(AppError::from(e)),
     }
 }
@@ -148,9 +148,7 @@ pub fn preflight_zip_reader<R: Read + io::Seek>(reader: R) -> AppResult<()> {
     let mut archive = ZipArchive::new(reader).map_err(|e| {
         let msg = e.to_string().to_lowercase();
         if msg.contains("password") || msg.contains("encrypt") {
-            AppError::encrypted_file(
-                "该文件受密码保护，请先在 Excel 中取消密码保护并保存后再导入",
-            )
+            AppError::encrypted_file("该文件受密码保护，请先在 Excel 中取消密码保护并保存后再导入")
         } else {
             AppError::invalid_input(format!("无法读取压缩表格容器：{e}"))
         }
@@ -187,9 +185,7 @@ pub fn preflight_zip_reader<R: Read + io::Seek>(reader: R) -> AppResult<()> {
         let entry_declared = entry.size();
         declared_total = declared_total.saturating_add(entry_declared);
         if entry_declared > MAX_ZIP_ENTRY_BYTES || declared_total > MAX_ZIP_TOTAL_BYTES {
-            return Err(AppError::malicious(
-                "压缩表格解压体积异常膨胀，已安全拦截",
-            ));
+            return Err(AppError::malicious("压缩表格解压体积异常膨胀，已安全拦截"));
         }
 
         // Stream-verify actual decompressed size (defeats forged ZIP central directory sizes)
@@ -199,14 +195,10 @@ pub fn preflight_zip_reader<R: Read + io::Seek>(reader: R) -> AppResult<()> {
                 Ok(0) => break,
                 Ok(_) => {}
                 Err(e) if e.to_string().contains("ZIP_BOMB_LIMIT_EXCEEDED") => {
-                    return Err(AppError::malicious(
-                        "压缩表格解压体积异常膨胀，已安全拦截",
-                    ));
+                    return Err(AppError::malicious("压缩表格解压体积异常膨胀，已安全拦截"));
                 }
                 Err(e) => {
-                    return Err(AppError::invalid_input(format!(
-                        "解压表格流失败：{e}"
-                    )));
+                    return Err(AppError::invalid_input(format!("解压表格流失败：{e}")));
                 }
             }
         }
@@ -226,8 +218,10 @@ pub fn check_ole2_encryption(path: &Path, ext: &str) -> AppResult<()> {
         }
         return Ok(());
     };
-    if comp.exists("/EncryptedPackage") || comp.exists("EncryptedPackage")
-        || comp.exists("/EncryptionInfo") || comp.exists("EncryptionInfo")
+    if comp.exists("/EncryptedPackage")
+        || comp.exists("EncryptedPackage")
+        || comp.exists("/EncryptionInfo")
+        || comp.exists("EncryptionInfo")
     {
         return Err(AppError::encrypted_file(
             "该文件受密码保护，请先在 Excel 中取消密码保护并保存后再导入",

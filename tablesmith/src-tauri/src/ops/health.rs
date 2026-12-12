@@ -134,7 +134,12 @@ where
     let is_section_row_sql = if numeric_cols.len() >= 3 {
         let non_num_sum: Vec<String> = numeric_cols
             .iter()
-            .map(|&i| format!("(CASE WHEN ({}) IS NULL THEN 1 ELSE 0 END)", parts.eff_num(sheet, i)))
+            .map(|&i| {
+                format!(
+                    "(CASE WHEN ({}) IS NULL THEN 1 ELSE 0 END)",
+                    parts.eff_num(sheet, i)
+                )
+            })
             .collect();
         let threshold = (numeric_cols.len() as f64) * 0.8;
         format!(
@@ -316,7 +321,9 @@ where
                     column: Some(header.clone()),
                     col_idx: Some(c),
                     count: cnt_formula,
-                    message: format!("检测到 {cnt_formula} 个 Excel 公式错误值（如 #DIV/0!、#VALUE!、#N/A）"),
+                    message: format!(
+                        "检测到 {cnt_formula} 个 Excel 公式错误值（如 #DIV/0!、#VALUE!、#N/A）"
+                    ),
                     sample_rows: samples,
                     variant_candidates: None,
                     suggested_step: None,
@@ -800,7 +807,9 @@ where
             );
             let mut stmt = conn.prepare(&shape_sql)?;
             let shapes: Vec<(String, u64)> = stmt
-                .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?.max(0) as u64)))?
+                .query_map([], |r| {
+                    Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?.max(0) as u64))
+                })?
                 .filter_map(Result::ok)
                 .collect();
             if shapes.len() >= 2 {
@@ -922,21 +931,22 @@ where
         }
 
         // Rule 9: typedInFormulaColumn (SRS §5.3.2 #9: >= 4 non-empty, >= 60% formula, exclude edits & footer total)
-        if sheet.has_formulas {
-            if let Some(ref meta_tbl) = sheet.meta_table {
-                let first_col_raw = parts.eff_raw(sheet, 0);
-                let has_edit_cond = if let Some(ref etbl) = sheet.edits_table {
-                    format!(
-                        "EXISTS (SELECT 1 FROM {etbl} e WHERE e.row_id = s.__row_id AND e.col_idx = {c} AND e.status = 'active')"
-                    )
-                } else {
-                    "FALSE".to_string()
-                };
-                let footer_excl = format!(
-                    "(s.__row_id = {last_row} AND (contains(lower({first_col_raw}), '总计') OR contains(lower({first_col_raw}), 'total') OR contains(lower({first_col_raw}), '合计')))",
-                    last_row = total_rows.saturating_sub(1)
-                );
-                let form_sql = format!(
+        if sheet.has_formulas
+            && let Some(ref meta_tbl) = sheet.meta_table
+        {
+            let first_col_raw = parts.eff_raw(sheet, 0);
+            let has_edit_cond = if let Some(ref etbl) = sheet.edits_table {
+                format!(
+                    "EXISTS (SELECT 1 FROM {etbl} e WHERE e.row_id = s.__row_id AND e.col_idx = {c} AND e.status = 'active')"
+                )
+            } else {
+                "FALSE".to_string()
+            };
+            let footer_excl = format!(
+                "(s.__row_id = {last_row} AND (contains(lower({first_col_raw}), '总计') OR contains(lower({first_col_raw}), 'total') OR contains(lower({first_col_raw}), '合计')))",
+                last_row = total_rows.saturating_sub(1)
+            );
+            let form_sql = format!(
                     "{}SELECT
                        COUNT(CASE WHEN m.formula_text IS NOT NULL AND m.formula_text <> '' AND NOT ({has_edit_cond}) THEN 1 END) AS f_cnt,
                        COUNT(CASE WHEN NOT ({is_section_row_sql})
@@ -955,16 +965,16 @@ where
                      {} LEFT JOIN {meta_tbl} m ON m.row_id = s.__row_id AND m.col_idx = {c}",
                     parts.cte, parts.from_joins
                 );
-                if let Ok((f_cnt, typed_cnt, list_s)) = conn.query_row(&form_sql, [], |r| {
-                    Ok((
-                        r.get::<_, i64>(0)?.max(0) as u64,
-                        r.get::<_, i64>(1)?.max(0) as u64,
-                        r.get::<_, Option<String>>(2)?,
-                    ))
-                }) {
-                    let denom = f_cnt + typed_cnt;
-                    if denom >= 4 && typed_cnt > 0 && (f_cnt as f64) / (denom as f64) >= 0.60 {
-                        findings.push(HealthFinding {
+            if let Ok((f_cnt, typed_cnt, list_s)) = conn.query_row(&form_sql, [], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?.max(0) as u64,
+                    r.get::<_, i64>(1)?.max(0) as u64,
+                    r.get::<_, Option<String>>(2)?,
+                ))
+            }) {
+                let denom = f_cnt + typed_cnt;
+                if denom >= 4 && typed_cnt > 0 && (f_cnt as f64) / (denom as f64) >= 0.60 {
+                    findings.push(HealthFinding {
                             id: next_id("typedInFormulaColumn"),
                             kind: HealthFindingType::TypedInFormulaColumn,
                             severity: HealthSeverity::Warn,
@@ -978,7 +988,6 @@ where
                             variant_candidates: None,
                             suggested_step: None,
                         });
-                    }
                 }
             }
         }

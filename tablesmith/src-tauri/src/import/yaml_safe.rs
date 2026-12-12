@@ -1,10 +1,10 @@
 use std::collections::HashMap;
 
-use saphyr_parser::{Event, Parser, ScalarStyle, SpannedEventReceiver, Span};
+use saphyr_parser::{Event, Parser, ScalarStyle, Span, SpannedEventReceiver};
 
 use crate::engine::ingest::NormalizedSheet;
 use crate::error::{AppError, AppResult};
-use crate::import::json_stream::{document_to_sheets, JsonVal};
+use crate::import::json_stream::{JsonVal, document_to_sheets};
 
 /// Clone a `JsonVal` while decrementing the expansion node budget to defeat billion-laughs alias bombs.
 fn clone_with_budget(val: &JsonVal, budget: &mut i64, depth: usize) -> AppResult<JsonVal> {

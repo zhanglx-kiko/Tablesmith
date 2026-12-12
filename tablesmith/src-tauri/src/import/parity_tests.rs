@@ -61,7 +61,11 @@ fn import_corpus_23_files_match_expected() {
         if let Some(err_sub) = &expect.error_include {
             match outcome {
                 Err(err) => {
-                    if !err.message.to_ascii_lowercase().contains(&err_sub.to_ascii_lowercase()) {
+                    if !err
+                        .message
+                        .to_ascii_lowercase()
+                        .contains(&err_sub.to_ascii_lowercase())
+                    {
                         failures.push(format!(
                             "{file_name}: error '{}' did not include '{err_sub}'",
                             err.message
@@ -213,7 +217,10 @@ fn raw_values_equal_excel() {
         ("text_whitespace.xlsx", "text_whitespace.xlsx.json"),
         ("builtin_format_ids.xlsx", "builtin_format_ids.xlsx.json"),
         ("number_formats_excel.xls", "number_formats_excel.xls.json"),
-        ("number_formats_excel.xlsb", "number_formats_excel.xlsb.json"),
+        (
+            "number_formats_excel.xlsb",
+            "number_formats_excel.xlsb.json",
+        ),
     ];
 
     let mut mismatches = Vec::new();
@@ -258,7 +265,10 @@ fn raw_values_equal_excel() {
                 for (out_r, &src_r) in tbl.source_rows.iter().enumerate() {
                     for (out_c, &src_c) in tbl.source_cols.iter().enumerate() {
                         if let Some(val) = tbl.sheet.rows.get(out_r).and_then(|r| r.get(out_c)) {
-                            got_at.insert(((src_r + origin_r) as u32, (src_c + origin_c) as u32), val.as_str());
+                            got_at.insert(
+                                ((src_r + origin_r) as u32, (src_c + origin_c) as u32),
+                                val.as_str(),
+                            );
                         }
                     }
                 }
@@ -280,10 +290,18 @@ fn raw_values_equal_excel() {
         }
     }
 
-    let c03 = sample_data_dir().join("import-corpus").join("c03_text_formulas.csv");
+    let c03 = sample_data_dir()
+        .join("import-corpus")
+        .join("c03_text_formulas.csv");
     if let Ok(Ok(res)) = parse_file_to_sheets(&c03) {
-        assert_eq!(res.sheets[0].rows[0][0], "00123", "leading zero must survive");
-        assert_eq!(res.sheets[0].rows[1][0], "0042", "leading zero must survive");
+        assert_eq!(
+            res.sheets[0].rows[0][0], "00123",
+            "leading zero must survive"
+        );
+        assert_eq!(
+            res.sheets[0].rows[1][0], "0042",
+            "leading zero must survive"
+        );
     }
 
     let wb = crate::types::RawWorkbook {
@@ -317,13 +335,17 @@ fn raw_values_equal_excel() {
         formulas_pending: Some(false),
         recalc_on_open: Some(false),
     };
-    let (norm, _) = crate::import::normalize::normalize_workbook(&wb, true).expect("normalize guard");
+    let (norm, _) =
+        crate::import::normalize::normalize_workbook(&wb, true).expect("normalize guard");
     assert_eq!(norm[0].rows[0][0], "00892", "leading zero preserved");
     assert_eq!(
         norm[0].rows[0][1], "28975557.700000003",
         "long IEEE-754 decimal preserved"
     );
-    assert_eq!(norm[0].rows[0][2], "2024-01-31", "exact Excel date preserved");
+    assert_eq!(
+        norm[0].rows[0][2], "2024-01-31",
+        "exact Excel date preserved"
+    );
     assert!(
         norm[0]
             .display
@@ -332,12 +354,20 @@ fn raw_values_equal_excel() {
         "display channel preserves formatted text separately from raw"
     );
 
-    assert!(checked_cells > 100, "expected >100 Excel ref cells checked, got {checked_cells}");
+    assert!(
+        checked_cells > 100,
+        "expected >100 Excel ref cells checked, got {checked_cells}"
+    );
     assert!(
         mismatches.is_empty(),
         "Raw value mismatches ({}):\n{}",
         mismatches.len(),
-        mismatches.iter().take(25).cloned().collect::<Vec<_>>().join("\n")
+        mismatches
+            .iter()
+            .take(25)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join("\n")
     );
 }
 
@@ -379,11 +409,19 @@ fn numfmt_matches_excel_reference_display_text() {
             }
         }
     }
-    assert!(checked > 100, "expected >100 formatted cells checked, got {checked}");
+    assert!(
+        checked > 100,
+        "expected >100 formatted cells checked, got {checked}"
+    );
     assert!(
         mismatches.is_empty(),
         "numfmt mismatches ({}/{checked}):\n{}",
         mismatches.len(),
-        mismatches.iter().take(30).cloned().collect::<Vec<_>>().join("\n")
+        mismatches
+            .iter()
+            .take(30)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join("\n")
     );
 }

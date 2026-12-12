@@ -4,40 +4,45 @@
   "description": "表匠（Tablesmith）— 纯本地百万行数据转换、分析与矢量报告桌面工作台",
   "private": true,
   "type": "module",
+  "engines": {
+    "node": ">=26.0.0 <27.0.0",
+    "npm": ">=11.0.0 <12.0.0"
+  },
   "scripts": {
+    "preflight": "pwsh -NoProfile -File ../tools/dev-preflight.ps1",
     "dev": "vite",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
-    "test": "vitest run --testTimeout=30000",
-    "tauri": "tauri"
+    "test": "vitest run --maxWorkers=50% --testTimeout=30000",
+    "tauri": "tauri",
+    "verify:ui": "node ../tools/verify-ui.cjs",
+    "verify:e2e": "node ../tools/run-all-e2e.cjs",
+    "perf": "cargo test --manifest-path src-tauri/Cargo.toml --release --lib perf_sla_tests -- --ignored --nocapture --test-threads=1"
   },
   "dependencies": {
-    "@ag-grid-community/locale": "33.3.2",
-    "@tauri-apps/api": "2.12.4",
-    "@tauri-apps/plugin-dialog": "2.8.4",
-    "@tauri-apps/plugin-fs": "2.7.1",
-    "ag-grid-community": "33.3.2",
-    "ag-grid-react": "33.3.2",
-    "echarts": "5.6.0",
-    "lucide-react": "0.460.0",
+    "@ag-grid-community/locale": "37.0.0",
+    "@tauri-apps/api": "2.13.0",
+    "ag-grid-community": "37.0.0",
+    "ag-grid-react": "37.0.0",
+    "echarts": "6.1.0",
+    "lucide-react": "1.91.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
-    "react-router-dom": "7.18.5",
+    "react-router-dom": "7.18.7",
     "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz",
-    "zustand": "5.0.16"
+    "zustand": "5.1.0"
   },
   "devDependencies": {
-    "@tauri-apps/cli": "2.12.4",
-    "@types/react": "19.3.0",
+    "@tailwindcss/vite": "4.3.5",
+    "@tauri-apps/cli": "2.13.0",
+    "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
-    "@vitejs/plugin-react": "4.7.0",
-    "autoprefixer": "10.6.2",
-    "jsdom": "26.0.0",
-    "postcss": "8.5.32",
-    "puppeteer": "25.16.0",
-    "tailwindcss": "3.4.19",
-    "typescript": "5.9.3",
-    "vite": "6.4.5",
-    "vitest": "3.2.7"
+    "@vitejs/plugin-react": "6.3.1",
+    "jsdom": "31.2.0",
+    "puppeteer": "26.1.0",
+    "tailwindcss": "4.3.5",
+    "typescript": "7.0.2",
+    "vite": "8.4.2",
+    "vitest": "5.1.2"
   }
 }

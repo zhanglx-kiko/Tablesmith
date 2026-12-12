@@ -112,6 +112,7 @@ export interface ChartVisualConfig {
   title?: string;
   isDark: boolean;
   forStaticExport?: boolean;
+  fontFamily?: string;
 }
 
 function formatCompactNum(val: number): string {
@@ -122,7 +123,7 @@ function formatCompactNum(val: number): string {
 }
 
 /**
- * Pure ECharts 5.6 option generator supporting all 6 chart types, dual Y-axis combo,
+ * Pure ECharts 6 option generator supporting all 6 chart types, dual Y-axis combo,
  * 8 palettes + HSL lightness shift, null-gap preservation, and WCAG AA 3px halo labels.
  */
 export function buildChartOption(
@@ -135,6 +136,11 @@ export function buildChartOption(
   const splitLineColor = visual.isDark ? '#1e293b' : '#e2e8f0';
   const tooltipBg = visual.isDark ? '#0f172a' : '#ffffff';
   const tooltipBorder = visual.isDark ? '#334155' : '#cbd5e1';
+  const resolvedFontFamily =
+    visual.fontFamily ??
+    (visual.forStaticExport
+      ? 'Inter, Noto Sans SC, PingFang SC, Microsoft YaHei, sans-serif'
+      : undefined);
 
   // WCAG AA 3px halo label configuration (SDD §5.5 & SRS §5.10.1)
   const haloLabel = {
@@ -158,6 +164,7 @@ export function buildChartOption(
     return {
       animation: !visual.forStaticExport,
       backgroundColor: 'transparent',
+      textStyle: resolvedFontFamily ? { fontFamily: resolvedFontFamily } : undefined,
       color: colors,
       title: visual.title
         ? {
@@ -222,6 +229,7 @@ export function buildChartOption(
     return {
       animation: !visual.forStaticExport,
       backgroundColor: 'transparent',
+      textStyle: resolvedFontFamily ? { fontFamily: resolvedFontFamily } : undefined,
       color: colors,
       title: visual.title
         ? {
@@ -370,6 +378,7 @@ export function buildChartOption(
   return {
     animation: !visual.forStaticExport,
     backgroundColor: 'transparent',
+    textStyle: resolvedFontFamily ? { fontFamily: resolvedFontFamily } : undefined,
     color: colors,
     title: visual.title
       ? {

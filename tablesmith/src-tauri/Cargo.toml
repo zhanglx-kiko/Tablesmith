@@ -3,41 +3,52 @@ name = "tablesmith"
 version = "1.0.0"
 description = "表匠（Tablesmith）— 纯本地百万行数据转换、分析与矢量报告桌面工作台"
 authors = ["张凌霄"]
-edition = "2021"
-rust-version = "1.92"
+edition = "2024"
+rust-version = "1.100"
+publish = false
 
 [build-dependencies]
-tauri-build = { version = "2.5.0", features = [] }
+tauri-build = { version = "2.8.0", features = [] }
 
 [dependencies]
-tauri = { version = "2.12.5", features = [] }
-tauri-plugin-dialog = "2.8.4"
-tauri-plugin-fs = "2.7.1"
+tauri = { version = "2.13.0", features = [] }
+tauri-plugin-dialog = "2.9.0"
+tauri-plugin-single-instance = "2.5.5"
 duckdb = { version = "1.20001.0", features = ["bundled", "vscalar", "json"] }
-tokio = { version = "1.54.1", features = ["rt-multi-thread", "sync", "time", "macros"] }
+tokio = { version = "1.54.2", features = ["rt-multi-thread", "sync", "time", "macros"] }
 tokio-util = { version = "0.7.20", features = ["rt"] }
-calamine = { version = "0.39.0", features = ["dates"] }
+calamine = { version = "0.40.0", features = ["dates"] }
 rust_xlsxwriter = { version = "0.105.0", features = ["constant_memory", "zlib"] }
 csv = "1.4.0"
-quick-xml = "0.37.5"
+quick-xml = "0.42.0"
 saphyr-parser = "0.4.1"
 encoding_rs = "0.8.44"
 codepage = "0.1.3"
-zip = { version = "4.6.1", default-features = false, features = ["deflate"] }
-cfb = "0.14.0"
+zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
+cfb = "0.17.0"
 typst = "0.15.1"
 typst-pdf = "0.15.1"
-typst-kit = { version = "0.15.1", default-features = false, features = ["embedded-fonts", "scan-fonts"] }
-serde = { version = "1.0.229", features = ["derive"] }
-serde_json = { version = "1.0.154", features = ["raw_value", "preserve_order"] }
-ryu = "1.0.20"
+typst-kit = { version = "0.15.1", default-features = false, features = ["scan-fonts"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = { version = "1.0.157", features = ["raw_value", "preserve_order"] }
+ryu = "1.0.23"
 thiserror = "2.0.21"
-chrono = { version = "0.4.45", default-features = false, features = ["std", "clock"] }
+chrono = { version = "0.4.46", default-features = false, features = ["std", "clock"] }
 sha2 = "0.11.3"
 uuid = { version = "1.29.3", features = ["v4", "fast-rng"] }
 
+[lints.rust]
+unsafe_code = "deny"
+
 [lints.clippy]
 unwrap_used = "warn"
+undocumented_unsafe_blocks = "deny"
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
 
 [profile.release]
 panic = "abort"

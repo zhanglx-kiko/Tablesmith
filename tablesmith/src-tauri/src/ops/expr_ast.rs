@@ -1,5 +1,5 @@
-use duckdb::types::Value as DuckValue;
 use duckdb::Connection;
+use duckdb::types::Value as DuckValue;
 
 use crate::engine::query_builder::build_query_parts;
 use crate::engine::schema::ResolvedSheet;
@@ -236,7 +236,8 @@ fn tokenize(input: &str) -> AppResult<Vec<Token>> {
             continue;
         }
         // Numeric literal
-        if ch.is_ascii_digit() || (ch == '.' && i + 1 < chars.len() && chars[i + 1].1.is_ascii_digit())
+        if ch.is_ascii_digit()
+            || (ch == '.' && i + 1 < chars.len() && chars[i + 1].1.is_ascii_digit())
         {
             let start_i = i;
             let mut seen_dot = ch == '.';
@@ -272,9 +273,7 @@ fn tokenize(input: &str) -> AppResult<Vec<Token>> {
         if ch.is_ascii_alphabetic() || ch == '_' {
             let start_i = i;
             i += 1;
-            while i < chars.len()
-                && (chars[i].1.is_ascii_alphanumeric() || chars[i].1 == '_')
-            {
+            while i < chars.len() && (chars[i].1.is_ascii_alphanumeric() || chars[i].1 == '_') {
                 i += 1;
             }
             let end_pos = if i < chars.len() {
@@ -370,10 +369,23 @@ enum Expr {
     Number(f64),
     Str(String),
     Bool(bool),
-    ColRef { name: String, start: usize, end: usize },
+    ColRef {
+        name: String,
+        start: usize,
+        end: usize,
+    },
     UnaryNeg(Box<Expr>),
-    Binary { op: BinOp, left: Box<Expr>, right: Box<Expr> },
-    Call { name: String, args: Vec<Expr>, start: usize, end: usize },
+    Binary {
+        op: BinOp,
+        left: Box<Expr>,
+        right: Box<Expr>,
+    },
+    Call {
+        name: String,
+        args: Vec<Expr>,
+        start: usize,
+        end: usize,
+    },
 }
 
 struct Parser {
@@ -563,7 +575,11 @@ impl Parser {
                 self.advance();
                 Ok(inner)
             }
-            _ => Err(expr_err("表达式语法错误，期望数值、字符串、[列名] 或函数调用", tok.start, tok.end)),
+            _ => Err(expr_err(
+                "表达式语法错误，期望数值、字符串、[列名] 或函数调用",
+                tok.start,
+                tok.end,
+            )),
         }
     }
 }
@@ -598,9 +614,10 @@ fn validate_expr(
         Expr::Str(s) => Ok(ValidatedExpr::Str(s.clone())),
         Expr::Bool(b) => Ok(ValidatedExpr::Bool(*b)),
         Expr::ColRef { name, start, end } => {
-            let idx = headers.iter().position(|h| h == name).ok_or_else(|| {
-                expr_err(format!("未找到名为「{name}」的列"), *start, *end)
-            })?;
+            let idx = headers
+                .iter()
+                .position(|h| h == name)
+                .ok_or_else(|| expr_err(format!("未找到名为「{name}」的列"), *start, *end))?;
             if !used_cols.contains(&idx) {
                 used_cols.push(idx);
             }
@@ -652,7 +669,10 @@ fn validate_expr(
 
 /// Validate expression syntax, columns, and whitelisted functions without compiling SQL.
 /// Used by Recipe static preflight validation!
-pub fn validate_expression_against_headers(expr_text: &str, headers: &[String]) -> AppResult<Vec<usize>> {
+pub fn validate_expression_against_headers(
+    expr_text: &str,
+    headers: &[String],
+) -> AppResult<Vec<usize>> {
     let trimmed = expr_text.trim();
     if trimmed.is_empty() {
         return Err(expr_err("表达式不能为空", 0, 0));
@@ -731,7 +751,10 @@ fn numeric_arg_sql(v: &ValBundle) -> String {
     if v.is_numeric {
         v.num_sql.clone()
     } else {
-        format!("(CASE WHEN ({}) = '' THEN 0.0 ELSE ({}) END)", v.text_sql, v.num_sql)
+        format!(
+            "(CASE WHEN ({}) = '' THEN 0.0 ELSE ({}) END)",
+            v.text_sql, v.num_sql
+        )
     }
 }
 
@@ -842,7 +865,8 @@ impl<'a> SqlGen<'a> {
                 let val_err = format!("CASE WHEN ({num_eff}) IS NULL THEN '#VALUE!' ELSE NULL END");
                 let err_sql = combine_errs(&[a.err_sql, Some(val_err)]);
                 let res_num = format!("(-({num_eff}))");
-                let text_sql = wrap_err_text_fallback(&err_sql, sql_expr_format_num(&res_num), "''");
+                let text_sql =
+                    wrap_err_text_fallback(&err_sql, sql_expr_format_num(&res_num), "''");
                 ValBundle {
                     text_sql,
                     num_sql: res_num.clone(),
@@ -900,7 +924,8 @@ impl<'a> SqlGen<'a> {
                     BinOp::Mod => format!("fmod(({ln}), NULLIF(({rn}), 0.0))"),
                     _ => unreachable!(),
                 };
-                let text_sql = wrap_err_text_fallback(&err_sql, sql_expr_format_num(&res_num), "'#NUM!'");
+                let text_sql =
+                    wrap_err_text_fallback(&err_sql, sql_expr_format_num(&res_num), "'#NUM!'");
                 ValBundle {
                     text_sql,
                     num_sql: res_num.clone(),
@@ -928,10 +953,15 @@ impl<'a> SqlGen<'a> {
                         l.num_sql, r.num_sql, l.num_sql, r.num_sql, l.text_sql, r.text_sql
                     )
                 };
-                let text_sql = wrap_err_text(&err_sql, format!("CASE WHEN {cmp} THEN 'TRUE' ELSE 'FALSE' END"));
+                let text_sql = wrap_err_text(
+                    &err_sql,
+                    format!("CASE WHEN {cmp} THEN 'TRUE' ELSE 'FALSE' END"),
+                );
                 let num_sql = format!("(CASE WHEN {cmp} THEN 1.0 ELSE 0.0 END)");
                 let bool_sql = match &err_sql {
-                    Some(e) => format!("(CASE WHEN ({e}) IS NOT NULL THEN FALSE ELSE COALESCE({cmp}, FALSE) END)"),
+                    Some(e) => format!(
+                        "(CASE WHEN ({e}) IS NOT NULL THEN FALSE ELSE COALESCE({cmp}, FALSE) END)"
+                    ),
                     None => format!("COALESCE({cmp}, FALSE)"),
                 };
                 ValBundle {
@@ -965,7 +995,10 @@ impl<'a> SqlGen<'a> {
                 let err_sql = combine_errs(&[cond.err_sql.clone(), branch_err]);
                 let text_sql = wrap_err_text(
                     &cond.err_sql,
-                    format!("CASE WHEN {} THEN {} ELSE {} END", cond.bool_sql, t_br.text_sql, f_br.text_sql),
+                    format!(
+                        "CASE WHEN {} THEN {} ELSE {} END",
+                        cond.bool_sql, t_br.text_sql, f_br.text_sql
+                    ),
                 );
                 let num_sql = match &cond.err_sql {
                     Some(ce) => format!(
@@ -998,7 +1031,8 @@ impl<'a> SqlGen<'a> {
             WhitelistedFn::And | WhitelistedFn::Or => {
                 let parts: Vec<ValBundle> = args.iter().map(|a| self.emit(a)).collect();
                 let errs: Vec<Option<String>> = parts.iter().map(|p| p.err_sql.clone()).collect();
-                let bools: Vec<String> = parts.iter().map(|p| format!("({})", p.bool_sql)).collect();
+                let bools: Vec<String> =
+                    parts.iter().map(|p| format!("({})", p.bool_sql)).collect();
                 let err_sql = combine_errs(&errs);
                 let joiner = if func == WhitelistedFn::And {
                     " AND "
@@ -1006,12 +1040,17 @@ impl<'a> SqlGen<'a> {
                     " OR "
                 };
                 let cond = format!("({})", bools.join(joiner));
-                let text_sql = wrap_err_text(&err_sql, format!("CASE WHEN {cond} THEN 'TRUE' ELSE 'FALSE' END"));
+                let text_sql = wrap_err_text(
+                    &err_sql,
+                    format!("CASE WHEN {cond} THEN 'TRUE' ELSE 'FALSE' END"),
+                );
                 ValBundle {
                     text_sql,
                     num_sql: format!("(CASE WHEN {cond} THEN 1.0 ELSE 0.0 END)"),
                     bool_sql: match &err_sql {
-                        Some(e) => format!("(CASE WHEN ({e}) IS NOT NULL THEN FALSE ELSE {cond} END)"),
+                        Some(e) => {
+                            format!("(CASE WHEN ({e}) IS NOT NULL THEN FALSE ELSE {cond} END)")
+                        }
                         None => cond,
                     },
                     err_sql,
@@ -1021,12 +1060,17 @@ impl<'a> SqlGen<'a> {
             WhitelistedFn::Not => {
                 let a = self.emit(&args[0]);
                 let cond = format!("(NOT ({}))", a.bool_sql);
-                let text_sql = wrap_err_text(&a.err_sql, format!("CASE WHEN {cond} THEN 'TRUE' ELSE 'FALSE' END"));
+                let text_sql = wrap_err_text(
+                    &a.err_sql,
+                    format!("CASE WHEN {cond} THEN 'TRUE' ELSE 'FALSE' END"),
+                );
                 ValBundle {
                     text_sql,
                     num_sql: format!("(CASE WHEN {cond} THEN 1.0 ELSE 0.0 END)"),
                     bool_sql: match &a.err_sql {
-                        Some(e) => format!("(CASE WHEN ({e}) IS NOT NULL THEN FALSE ELSE {cond} END)"),
+                        Some(e) => {
+                            format!("(CASE WHEN ({e}) IS NOT NULL THEN FALSE ELSE {cond} END)")
+                        }
                         None => cond,
                     },
                     err_sql: a.err_sql,
@@ -1067,7 +1111,8 @@ impl<'a> SqlGen<'a> {
                 let rounded = format!(
                     "(CASE WHEN ({xn}) >= 0.0 THEN floor(({xn}) * pow(10.0, {d_sql}) + 0.5) / pow(10.0, {d_sql}) ELSE ceil(({xn}) * pow(10.0, {d_sql}) - 0.5) / pow(10.0, {d_sql}) END)"
                 );
-                let text_sql = wrap_err_text_fallback(&err_sql, sql_expr_format_num(&rounded), "'#NUM!'");
+                let text_sql =
+                    wrap_err_text_fallback(&err_sql, sql_expr_format_num(&rounded), "'#NUM!'");
                 ValBundle {
                     text_sql,
                     num_sql: rounded.clone(),
@@ -1087,7 +1132,8 @@ impl<'a> SqlGen<'a> {
                     WhitelistedFn::Ceil => format!("ceil({xn})"),
                     _ => unreachable!(),
                 };
-                let text_sql = wrap_err_text_fallback(&err_sql, sql_expr_format_num(&res_num), "''");
+                let text_sql =
+                    wrap_err_text_fallback(&err_sql, sql_expr_format_num(&res_num), "''");
                 ValBundle {
                     text_sql,
                     num_sql: res_num.clone(),
@@ -1098,7 +1144,8 @@ impl<'a> SqlGen<'a> {
             }
             WhitelistedFn::Min | WhitelistedFn::Max => {
                 let parts: Vec<ValBundle> = args.iter().map(|a| self.emit(a)).collect();
-                let mut errs: Vec<Option<String>> = parts.iter().map(|p| p.err_sql.clone()).collect();
+                let mut errs: Vec<Option<String>> =
+                    parts.iter().map(|p| p.err_sql.clone()).collect();
                 for p in &parts {
                     if !p.is_numeric {
                         errs.push(Some(format!(
@@ -1115,7 +1162,8 @@ impl<'a> SqlGen<'a> {
                     "greatest"
                 };
                 let res_num = format!("COALESCE({duck_fn}({}), 0.0)", nums.join(", "));
-                let text_sql = wrap_err_text_fallback(&err_sql, sql_expr_format_num(&res_num), "'0'");
+                let text_sql =
+                    wrap_err_text_fallback(&err_sql, sql_expr_format_num(&res_num), "'0'");
                 ValBundle {
                     text_sql,
                     num_sql: res_num.clone(),
@@ -1144,7 +1192,9 @@ impl<'a> SqlGen<'a> {
             WhitelistedFn::Trim | WhitelistedFn::Upper | WhitelistedFn::Lower => {
                 let a = self.emit(&args[0]);
                 let expr = match func {
-                    WhitelistedFn::Trim => format!("trim(COALESCE({}, ''), {EXPR_WS_CHARS})", a.text_sql),
+                    WhitelistedFn::Trim => {
+                        format!("trim(COALESCE({}, ''), {EXPR_WS_CHARS})", a.text_sql)
+                    }
                     WhitelistedFn::Upper => format!("upper(COALESCE({}, ''))", a.text_sql),
                     WhitelistedFn::Lower => format!("lower(COALESCE({}, ''))", a.text_sql),
                     _ => unreachable!(),
@@ -1161,7 +1211,8 @@ impl<'a> SqlGen<'a> {
             WhitelistedFn::Len => {
                 let a = self.emit(&args[0]);
                 let res_num = format!("CAST(length(COALESCE({}, '')) AS DOUBLE)", a.text_sql);
-                let text_sql = wrap_err_text_fallback(&a.err_sql, sql_expr_format_num(&res_num), "'0'");
+                let text_sql =
+                    wrap_err_text_fallback(&a.err_sql, sql_expr_format_num(&res_num), "'0'");
                 ValBundle {
                     text_sql,
                     num_sql: res_num.clone(),
@@ -1178,7 +1229,11 @@ impl<'a> SqlGen<'a> {
                     n.num_sql, n.num_sql
                 );
                 let err_sql = combine_errs(&[s.err_sql, n.err_sql, Some(arg_err)]);
-                let fn_name = if func == WhitelistedFn::Left { "left" } else { "right" };
+                let fn_name = if func == WhitelistedFn::Left {
+                    "left"
+                } else {
+                    "right"
+                };
                 let text_sql = wrap_err_text(
                     &err_sql,
                     format!(
@@ -1246,12 +1301,17 @@ impl<'a> SqlGen<'a> {
                     "contains(lower(COALESCE({}, '')), lower(COALESCE({}, '')))",
                     s.text_sql, sub.text_sql
                 );
-                let text_sql = wrap_err_text(&err_sql, format!("CASE WHEN {cond} THEN 'TRUE' ELSE 'FALSE' END"));
+                let text_sql = wrap_err_text(
+                    &err_sql,
+                    format!("CASE WHEN {cond} THEN 'TRUE' ELSE 'FALSE' END"),
+                );
                 ValBundle {
                     text_sql,
                     num_sql: format!("(CASE WHEN {cond} THEN 1.0 ELSE 0.0 END)"),
                     bool_sql: match &err_sql {
-                        Some(e) => format!("(CASE WHEN ({e}) IS NOT NULL THEN FALSE ELSE {cond} END)"),
+                        Some(e) => {
+                            format!("(CASE WHEN ({e}) IS NOT NULL THEN FALSE ELSE {cond} END)")
+                        }
                         None => cond,
                     },
                     err_sql,
@@ -1267,14 +1327,20 @@ impl<'a> SqlGen<'a> {
                     _ => unreachable!(),
                 };
                 let p_pat = self.push_str(pat);
-                let extracted = format!("ts_format_date(COALESCE({}, ''), CAST({p_pat} AS VARCHAR))", d.text_sql);
+                let extracted = format!(
+                    "ts_format_date(COALESCE({}, ''), CAST({p_pat} AS VARCHAR))",
+                    d.text_sql
+                );
                 let d_err = format!(
                     "CASE WHEN COALESCE({}, '') = '' THEN NULL WHEN ({extracted}) IS NULL THEN '#VALUE!' ELSE NULL END",
                     d.text_sql
                 );
                 let err_sql = combine_errs(&[d.err_sql, Some(d_err)]);
-                let res_num = format!("(CASE WHEN ({extracted}) IS NULL THEN NULL ELSE CAST({extracted} AS DOUBLE) END)");
-                let text_sql = wrap_err_text_fallback(&err_sql, sql_expr_format_num(&res_num), "''");
+                let res_num = format!(
+                    "(CASE WHEN ({extracted}) IS NULL THEN NULL ELSE CAST({extracted} AS DOUBLE) END)"
+                );
+                let text_sql =
+                    wrap_err_text_fallback(&err_sql, sql_expr_format_num(&res_num), "''");
                 ValBundle {
                     text_sql,
                     num_sql: res_num.clone(),
@@ -1317,8 +1383,11 @@ impl<'a> SqlGen<'a> {
                     d1.text_sql, d2.text_sql
                 );
                 let err_sql = combine_errs(&[d1.err_sql, d2.err_sql, unit.err_sql, Some(d_err)]);
-                let res_num = format!("(CASE WHEN ({diff}) IS NULL THEN NULL ELSE CAST({diff} AS DOUBLE) END)");
-                let text_sql = wrap_err_text_fallback(&err_sql, sql_expr_format_num(&res_num), "''");
+                let res_num = format!(
+                    "(CASE WHEN ({diff}) IS NULL THEN NULL ELSE CAST({diff} AS DOUBLE) END)"
+                );
+                let text_sql =
+                    wrap_err_text_fallback(&err_sql, sql_expr_format_num(&res_num), "''");
                 ValBundle {
                     text_sql,
                     num_sql: res_num.clone(),
@@ -1350,14 +1419,14 @@ pub fn compile_expression_to_sql(
     }
     let mut used_cols = Vec::new();
     let validated = validate_expr(&ast, headers, &mut used_cols)?;
-    let mut gen = SqlGen {
+    let mut sql_gen = SqlGen {
         col_raw,
         col_num,
         literals: Vec::new(),
     };
-    let bundle = gen.emit(&validated);
+    let bundle = sql_gen.emit(&validated);
     let raw_sql = format!("COALESCE({}, '')", bundle.text_sql);
-    let (value_sql, params) = finalize_expr_placeholders(&raw_sql, &gen.literals);
+    let (value_sql, params) = finalize_expr_placeholders(&raw_sql, &sql_gen.literals);
 
     let numeric_direct = if bundle.is_numeric && !matches!(validated, ValidatedExpr::Bool(_)) {
         let pair_template = format!(
@@ -1365,7 +1434,8 @@ pub fn compile_expression_to_sql(
             bundle.num_sql,
             err_or_null(&bundle.err_sql)
         );
-        let (resolved_pair, pair_params) = finalize_expr_placeholders(&pair_template, &gen.literals);
+        let (resolved_pair, pair_params) =
+            finalize_expr_placeholders(&pair_template, &sql_gen.literals);
         resolved_pair
             .split_once("__TS_SPLIT_NUM_ERR__")
             .map(|(ns, es)| (ns.to_string(), es.to_string(), pair_params))
@@ -1394,15 +1464,14 @@ fn finalize_expr_placeholders(sql: &str, literals: &[String]) -> (String, Vec<Du
     while let Some(pos) = rest.find(PREFIX) {
         out.push_str(&rest[..pos]);
         let after_prefix = &rest[pos + PREFIX.len()..];
-        if let Some(end_rel) = after_prefix.find(SUFFIX) {
-            if let Ok(idx) = after_prefix[..end_rel].parse::<usize>() {
-                if let Some(lit) = literals.get(idx) {
-                    out.push('?');
-                    params.push(DuckValue::Text(lit.clone()));
-                    rest = &after_prefix[end_rel + SUFFIX.len()..];
-                    continue;
-                }
-            }
+        if let Some(end_rel) = after_prefix.find(SUFFIX)
+            && let Ok(idx) = after_prefix[..end_rel].parse::<usize>()
+            && let Some(lit) = literals.get(idx)
+        {
+            out.push('?');
+            params.push(DuckValue::Text(lit.clone()));
+            rest = &after_prefix[end_rel + SUFFIX.len()..];
+            continue;
         }
         out.push_str(PREFIX);
         rest = after_prefix;

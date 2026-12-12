@@ -1,12 +1,12 @@
 use std::collections::{BTreeMap, HashMap};
 
-use duckdb::types::Value as DuckValue;
 use duckdb::Connection;
+use duckdb::types::Value as DuckValue;
 
 use crate::engine::ingest::profile_columns;
 use crate::engine::query_builder::build_query_parts;
 use crate::engine::schema::{
-    create_data_table_sql, create_meta_table_sql, ResolvedSheet, MAX_COLUMNS,
+    MAX_COLUMNS, ResolvedSheet, create_data_table_sql, create_meta_table_sql,
 };
 use crate::error::{AppError, AppResult};
 use crate::ops::clean_mask::MaterializedSnapshot;
@@ -43,7 +43,9 @@ fn agg_sql_expr(agg: PivotAggType, eff_raw: &str, eff_num: &str) -> String {
     match agg {
         PivotAggType::Sum => format!("FSUM({eff_num})"),
         PivotAggType::Avg => format!("AVG({eff_num})"),
-        PivotAggType::Count => format!("CAST(COUNT(CASE WHEN {eff_raw} <> '' THEN 1 END) AS DOUBLE)"),
+        PivotAggType::Count => {
+            format!("CAST(COUNT(CASE WHEN {eff_raw} <> '' THEN 1 END) AS DOUBLE)")
+        }
         PivotAggType::Distinct => {
             format!("CAST(COUNT(DISTINCT CASE WHEN {eff_raw} <> '' THEN {eff_raw} END) AS DOUBLE)")
         }
@@ -180,7 +182,11 @@ pub fn execute_pivot_step(
         .enumerate()
         .map(|(mi, m)| {
             let ci = metric_col_indices[mi];
-            let expr = agg_sql_expr(m.agg_type, &parts.eff_raw(source, ci), &parts.eff_num(source, ci));
+            let expr = agg_sql_expr(
+                m.agg_type,
+                &parts.eff_raw(source, ci),
+                &parts.eff_num(source, ci),
+            );
             format!("{expr} AS __m{mi}")
         })
         .collect();
@@ -378,7 +384,11 @@ pub fn execute_pivot_step(
                 let col_header = if m_count == 1 {
                     bucket_label.to_string()
                 } else {
-                    format!("{bucket_label} / {}:{}", agg_prefix(m.agg_type), m.value_field)
+                    format!(
+                        "{bucket_label} / {}:{}",
+                        agg_prefix(m.agg_type),
+                        m.value_field
+                    )
                 };
                 headers.push(col_header);
                 descriptors.push(PivotColDescriptor {
@@ -438,13 +448,33 @@ pub fn execute_pivot_step(
             PivotSortKind::RowDesc => sorted_keys.sort_by(|a, b| b.cmp(a)),
             PivotSortKind::RowAsc => sorted_keys.sort(),
             PivotSortKind::MetricDesc => sorted_keys.sort_by(|a, b| {
-                let va = row_totals.get(a).and_then(|v| v.get(sort_mi)).copied().flatten().unwrap_or(f64::NEG_INFINITY);
-                let vb = row_totals.get(b).and_then(|v| v.get(sort_mi)).copied().flatten().unwrap_or(f64::NEG_INFINITY);
+                let va = row_totals
+                    .get(a)
+                    .and_then(|v| v.get(sort_mi))
+                    .copied()
+                    .flatten()
+                    .unwrap_or(f64::NEG_INFINITY);
+                let vb = row_totals
+                    .get(b)
+                    .and_then(|v| v.get(sort_mi))
+                    .copied()
+                    .flatten()
+                    .unwrap_or(f64::NEG_INFINITY);
                 vb.total_cmp(&va).then_with(|| a.cmp(b))
             }),
             PivotSortKind::MetricAsc => sorted_keys.sort_by(|a, b| {
-                let va = row_totals.get(a).and_then(|v| v.get(sort_mi)).copied().flatten().unwrap_or(f64::INFINITY);
-                let vb = row_totals.get(b).and_then(|v| v.get(sort_mi)).copied().flatten().unwrap_or(f64::INFINITY);
+                let va = row_totals
+                    .get(a)
+                    .and_then(|v| v.get(sort_mi))
+                    .copied()
+                    .flatten()
+                    .unwrap_or(f64::INFINITY);
+                let vb = row_totals
+                    .get(b)
+                    .and_then(|v| v.get(sort_mi))
+                    .copied()
+                    .flatten()
+                    .unwrap_or(f64::INFINITY);
                 va.total_cmp(&vb).then_with(|| a.cmp(b))
             }),
             PivotSortKind::Default => {}
@@ -470,21 +500,30 @@ pub fn execute_pivot_step(
                     return (String::new(), None);
                 };
                 let ratio = v / den;
-                (format_f64_raw(ratio), Some(format!("{:.2}%", ratio * 100.0)))
+                (
+                    format_f64_raw(ratio),
+                    Some(format!("{:.2}%", ratio * 100.0)),
+                )
             }
             PivotValueMode::PercentRow => {
                 let Some(den) = row_tot.filter(|d| d.abs() > 0.0) else {
                     return (String::new(), None);
                 };
                 let ratio = v / den;
-                (format_f64_raw(ratio), Some(format!("{:.2}%", ratio * 100.0)))
+                (
+                    format_f64_raw(ratio),
+                    Some(format!("{:.2}%", ratio * 100.0)),
+                )
             }
             PivotValueMode::PercentCol => {
                 let Some(den) = col_tot.filter(|d| d.abs() > 0.0) else {
                     return (String::new(), None);
                 };
                 let ratio = v / den;
-                (format_f64_raw(ratio), Some(format!("{:.2}%", ratio * 100.0)))
+                (
+                    format_f64_raw(ratio),
+                    Some(format!("{:.2}%", ratio * 100.0)),
+                )
             }
             PivotValueMode::Raw => (format_f64_raw(v), None),
         }
@@ -723,21 +762,21 @@ pub fn materialize_pivot_drill_temp(
         }
     }
 
-    if let Some(ref cf) = config.col_field {
-        if !cf.is_empty() {
-            match col_target {
-                DrillColTarget::Total => label_parts.push("全列总计".to_string()),
-                DrillColTarget::Value { value } => {
-                    let ci = find_col(&source.headers, cf)?;
-                    let raw = parts.eff_raw(source, ci);
-                    params.push(DuckValue::Text(value.clone()));
-                    predicates.push(format!("{raw} = ?"));
-                    label_parts.push(if value.is_empty() {
-                        format!("{cf}=(空白)")
-                    } else {
-                        format!("{cf}={value}")
-                    });
-                }
+    if let Some(ref cf) = config.col_field
+        && !cf.is_empty()
+    {
+        match col_target {
+            DrillColTarget::Total => label_parts.push("全列总计".to_string()),
+            DrillColTarget::Value { value } => {
+                let ci = find_col(&source.headers, cf)?;
+                let raw = parts.eff_raw(source, ci);
+                params.push(DuckValue::Text(value.clone()));
+                predicates.push(format!("{raw} = ?"));
+                label_parts.push(if value.is_empty() {
+                    format!("{cf}=(空白)")
+                } else {
+                    format!("{cf}={value}")
+                });
             }
         }
     }
@@ -750,7 +789,11 @@ pub fn materialize_pivot_drill_temp(
 
     let temp_id = new_hex_id();
     let tv_tbl = format!("tv_{temp_id}");
-    conn.execute_batch(&create_data_table_sql(&tv_tbl, &source.companion_flags, false)?)?;
+    conn.execute_batch(&create_data_table_sql(
+        &tv_tbl,
+        &source.companion_flags,
+        false,
+    )?)?;
 
     let mut select_cols = Vec::with_capacity(col_count * 3 + 1);
     select_cols.push("(ROW_NUMBER() OVER (ORDER BY s.__row_id ASC) - 1)".to_string());

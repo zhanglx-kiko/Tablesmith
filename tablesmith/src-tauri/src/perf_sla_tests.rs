@@ -12,7 +12,7 @@ use crate::engine::pool::DbPool;
 use crate::engine::query_builder::{query_page, search_in_sheet};
 use crate::engine::schema::resolve_sheet;
 use crate::export::export_report_to_pdf;
-use crate::export::pdf_typst::{compile_report_to_pdf_bytes, CompiledReportData};
+use crate::export::pdf_typst::{CompiledReportData, compile_report_to_pdf_bytes};
 use crate::import::import_file_into_db;
 use crate::ops::compare_join::{execute_compare_to_temp, query_chart_series_from_sheet};
 use crate::ops::health::run_health_check_on_sheet;
@@ -24,8 +24,8 @@ use crate::types::{
     ChartAgg, ChartQueryConfig, ChartSeriesSpec, ChartType, ColumnFilterSpec, ColumnProfile,
     CompareConfig, CompareKeyPair, DrillColTarget, DrillRowTarget, ImportOutcomePayload, KpiAgg,
     PageOrientation, PivotAggType, PivotConfig, PivotMetric, PivotSortBy, PivotSortKind,
-    PivotValueMode, RecipeStep, ReportBlock, ReportDocumentSpec, ReportKpiItem, SortDirection,
-    SortSpec, ValueMode,
+    PivotValueMode, RecipeStep, ReportBlock, ReportDocumentSpec, ReportFontFamily, ReportKpiItem,
+    SortDirection, SortSpec, ValueMode,
 };
 
 const REGIONS: [&str; 4] = ["华东", "华南", "华北", "西南"];
@@ -172,7 +172,9 @@ fn perf_sla_million_row_all_metrics() {
     let csv_500k_a = tmp.join("synth_500k_a.csv");
     let csv_500k_b = tmp.join("synth_500k_b.csv");
 
-    println!("[SETUP] Synthesizing 100k CSV, 1M CSV (~150MB), 50k XLSX, and 500k x 2 Compare CSVs...");
+    println!(
+        "[SETUP] Synthesizing 100k CSV, 1M CSV (~150MB), 50k XLSX, and 500k x 2 Compare CSVs..."
+    );
     let setup_t0 = Instant::now();
     write_synthetic_csv(&csv_100k, 100_000, 0.0);
     write_synthetic_csv(&csv_1m, 1_000_000, 0.0);
@@ -216,7 +218,16 @@ fn perf_sla_million_row_all_metrics() {
     let rconn = pool.read_conn().expect("read conn");
     let sheet_1m = resolve_sheet(&rconn, &sid_1m, false).expect("resolve 1m");
     let t = Instant::now();
-    let pg = query_page(&rconn, &sheet_1m, 500_000, 500_200, &[], &[], ValueMode::Raw).expect("page");
+    let pg = query_page(
+        &rconn,
+        &sheet_1m,
+        500_000,
+        500_200,
+        &[],
+        &[],
+        ValueMode::Raw,
+    )
+    .expect("page");
     let perf05_ms = t.elapsed().as_secs_f64() * 1000.0;
     assert_eq!(pg.rows.len(), 200);
     println!("PERF-05 (1M page query <= 80ms): {:.1} ms", perf05_ms);
@@ -291,7 +302,10 @@ fn perf_sla_million_row_all_metrics() {
     .expect("chart");
     let perf13_ms = t.elapsed().as_secs_f64() * 1000.0;
     assert_eq!(chart.categories.len(), 5);
-    println!("PERF-13 (1M chart group agg <= 1000ms): {:.1} ms", perf13_ms);
+    println!(
+        "PERF-13 (1M chart group agg <= 1000ms): {:.1} ms",
+        perf13_ms
+    );
 
     // PERF-08: 1M-row AST expression computed column <= 2.0s
     let perf08_ms = {
@@ -435,6 +449,8 @@ fn perf_sla_million_row_all_metrics() {
         orientation: PageOrientation::Portrait,
         header_text: None,
         show_page_numbers: false,
+        heading_font: ReportFontFamily::Sans,
+        body_font: ReportFontFamily::Sans,
         blocks: vec![ReportBlock::Header {
             id: "w".into(),
             title: "预热".into(),
@@ -458,6 +474,8 @@ fn perf_sla_million_row_all_metrics() {
         orientation: PageOrientation::Portrait,
         header_text: Some("表匠 Tablesmith V1.0.0 — 性能验收报告".into()),
         show_page_numbers: true,
+        heading_font: ReportFontFamily::Sans,
+        body_font: ReportFontFamily::Sans,
         blocks: vec![
             ReportBlock::Header {
                 id: "b_hdr".into(),
@@ -608,20 +626,59 @@ fn perf_sla_million_row_all_metrics() {
     );
 
     // Assert every single backend SLA gate!
-    assert!(perf02_ms <= 2000.0, "PERF-02 failed: {perf02_ms:.1}ms > 2000ms");
-    assert!(perf03_ms <= 12000.0, "PERF-03 failed: {perf03_ms:.1}ms > 12000ms");
-    assert!(perf04_ms <= 3500.0, "PERF-04 failed: {perf04_ms:.1}ms > 3500ms");
+    assert!(
+        perf02_ms <= 2000.0,
+        "PERF-02 failed: {perf02_ms:.1}ms > 2000ms"
+    );
+    assert!(
+        perf03_ms <= 12000.0,
+        "PERF-03 failed: {perf03_ms:.1}ms > 12000ms"
+    );
+    assert!(
+        perf04_ms <= 3500.0,
+        "PERF-04 failed: {perf04_ms:.1}ms > 3500ms"
+    );
     assert!(perf05_ms <= 80.0, "PERF-05 failed: {perf05_ms:.1}ms > 80ms");
-    assert!(perf06_ms <= 800.0, "PERF-06 failed: {perf06_ms:.1}ms > 800ms");
-    assert!(perf07_ms <= 1500.0, "PERF-07 failed: {perf07_ms:.1}ms > 1500ms");
-    assert!(perf08_ms <= 2000.0, "PERF-08 failed: {perf08_ms:.1}ms > 2000ms");
-    assert!(perf09_ms <= 1500.0, "PERF-09 failed: {perf09_ms:.1}ms > 1500ms");
-    assert!(perf10_ms <= 600.0, "PERF-10 failed: {perf10_ms:.1}ms > 600ms");
-    assert!(perf11_ms <= 3500.0, "PERF-11 failed: {perf11_ms:.1}ms > 3500ms");
-    assert!(perf12_ms <= 4000.0, "PERF-12 failed: {perf12_ms:.1}ms > 4000ms");
-    assert!(perf13_ms <= 1000.0, "PERF-13 failed: {perf13_ms:.1}ms > 1000ms");
-    assert!(perf14_ms <= 500.0, "PERF-14 failed: {perf14_ms:.1}ms > 500ms");
-    assert!(perf15_ms <= 300.0, "PERF-15 failed: {perf15_ms:.1}ms > 300ms");
+    assert!(
+        perf06_ms <= 800.0,
+        "PERF-06 failed: {perf06_ms:.1}ms > 800ms"
+    );
+    assert!(
+        perf07_ms <= 1500.0,
+        "PERF-07 failed: {perf07_ms:.1}ms > 1500ms"
+    );
+    assert!(
+        perf08_ms <= 2000.0,
+        "PERF-08 failed: {perf08_ms:.1}ms > 2000ms"
+    );
+    assert!(
+        perf09_ms <= 1500.0,
+        "PERF-09 failed: {perf09_ms:.1}ms > 1500ms"
+    );
+    assert!(
+        perf10_ms <= 600.0,
+        "PERF-10 failed: {perf10_ms:.1}ms > 600ms"
+    );
+    assert!(
+        perf11_ms <= 3500.0,
+        "PERF-11 failed: {perf11_ms:.1}ms > 3500ms"
+    );
+    assert!(
+        perf12_ms <= 4000.0,
+        "PERF-12 failed: {perf12_ms:.1}ms > 4000ms"
+    );
+    assert!(
+        perf13_ms <= 1000.0,
+        "PERF-13 failed: {perf13_ms:.1}ms > 1000ms"
+    );
+    assert!(
+        perf14_ms <= 500.0,
+        "PERF-14 failed: {perf14_ms:.1}ms > 500ms"
+    );
+    assert!(
+        perf15_ms <= 300.0,
+        "PERF-15 failed: {perf15_ms:.1}ms > 300ms"
+    );
 
     drop(rconn);
     drop(pool);

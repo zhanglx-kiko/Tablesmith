@@ -10,8 +10,8 @@ use crate::error::{AppError, AppErrorPayload, AppResult};
 use crate::export::{export_dataset_to_file, export_report_to_pdf};
 use crate::logging::{log_cmd_err, log_cmd_ok};
 use crate::security::{
-    atomic_write_to_unique_path, canonicalize_existing_dir, resolve_unique_path,
-    validate_export_target,
+    atomic_write_to_unique_path, canonicalize_existing_dir, has_unsafe_path_components,
+    is_path_within_roots, resolve_unique_path, strip_win_verbatim_prefix, validate_export_target,
 };
 use crate::types::{
     ExportDatasetResult, ExportFormat, ExportOptions, ExportPdfResult, PickDirResult,
@@ -59,7 +59,7 @@ pub async fn pick_export_dir(
         let next_json = serde_json::to_string(&dirs)?;
         let now = chrono::Utc::now().timestamp_millis();
         conn.execute(
-            "UPDATE workspace_meta SET last_export_dir = ?, authorized_export_dirs = ?, updated_at = ? WHERE schema_version = 1",
+            "UPDATE workspace_meta SET last_export_dir = ?, authorized_export_dirs = ?, updated_at = ?",
             duckdb::params![dir_str, next_json, now],
         )?;
 
@@ -71,10 +71,6 @@ pub async fn pick_export_dir(
     .map_err(|e| AppError::io(format!("目录选择器异常：{e}")))?;
 
     res.map_err(|e| e.to_payload())
-}
-
-fn strip_win_verbatim_prefix(s: &str) -> String {
-    s.strip_prefix(r"\\?\").unwrap_or(s).to_string()
 }
 
 #[tauri::command]
@@ -120,11 +116,21 @@ pub async fn export_dataset(
 
     match res {
         Ok(v) => {
-            log_cmd_ok("export_dataset", &tid_log, v.bytes_written, t0.elapsed().as_millis());
+            log_cmd_ok(
+                "export_dataset",
+                &tid_log,
+                v.bytes_written,
+                t0.elapsed().as_millis(),
+            );
             Ok(v)
         }
         Err(e) => {
-            log_cmd_err("export_dataset", &tid_log, e.code.as_str(), t0.elapsed().as_millis());
+            log_cmd_err(
+                "export_dataset",
+                &tid_log,
+                e.code.as_str(),
+                t0.elapsed().as_millis(),
+            );
             Err(e.to_payload())
         }
     }
@@ -167,11 +173,21 @@ pub async fn export_vector_pdf(
 
     match res {
         Ok(v) => {
-            log_cmd_ok("export_vector_pdf", &tid_log, v.page_count as u64, t0.elapsed().as_millis());
+            log_cmd_ok(
+                "export_vector_pdf",
+                &tid_log,
+                v.page_count as u64,
+                t0.elapsed().as_millis(),
+            );
             Ok(v)
         }
         Err(e) => {
-            log_cmd_err("export_vector_pdf", &tid_log, e.code.as_str(), t0.elapsed().as_millis());
+            log_cmd_err(
+                "export_vector_pdf",
+                &tid_log,
+                e.code.as_str(),
+                t0.elapsed().as_millis(),
+            );
             Err(e.to_payload())
         }
     }
@@ -233,7 +249,9 @@ pub async fn save_binary_file(
     let bytes: Vec<u8> = match request.body() {
         InvokeBody::Raw(raw) => raw.clone(),
         InvokeBody::Json(_) => {
-            return Err(AppError::invalid_input("二进制上传仅接受原始 Uint8Array 请求体").to_payload());
+            return Err(
+                AppError::invalid_input("二进制上传仅接受原始 Uint8Array 请求体").to_payload(),
+            );
         }
     };
 
@@ -248,7 +266,9 @@ pub async fn save_binary_file(
             ));
         }
         if !target_path.to_ascii_lowercase().ends_with(".png") {
-            return Err(AppError::permission_denied("仅允许导出 .png 二进制图片文件"));
+            return Err(AppError::permission_denied(
+                "仅允许导出 .png 二进制图片文件",
+            ));
         }
 
         let conn = pool.read_conn()?;
@@ -273,14 +293,14 @@ fn percent_decode(input: &str) -> String {
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
     while i < bytes.len() {
-        if bytes[i] == b'%' && i + 2 < bytes.len() {
-            if let Ok(hex) = std::str::from_utf8(&bytes[i + 1..i + 3]) {
-                if let Ok(val) = u8::from_str_radix(hex, 16) {
-                    out.push(val);
-                    i += 3;
-                    continue;
-                }
-            }
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let Ok(hex) = std::str::from_utf8(&bytes[i + 1..i + 3])
+            && let Ok(val) = u8::from_str_radix(hex, 16)
+        {
+            out.push(val);
+            i += 3;
+            continue;
         }
         out.push(bytes[i]);
         i += 1;
@@ -307,15 +327,33 @@ pub async fn get_unique_filepath(
     res.map_err(|e| e.to_payload())
 }
 
-/// Safely reveal an existing file in OS file manager using isolated argument passing (never shell concat!).
+/// Safely reveal an existing file in OS file manager using isolated argument passing (never shell concat!),
+/// restricted strictly to authorized export roots or user-authorized files.
 #[tauri::command]
-pub async fn show_in_folder(path: String) -> Result<(), AppErrorPayload> {
+pub async fn show_in_folder(
+    state: State<'_, AppState>,
+    path: String,
+) -> Result<(), AppErrorPayload> {
+    let pool = state.pool.clone();
+    let auth = state.authorized_paths.clone();
     let res: AppResult<()> = tauri::async_runtime::spawn_blocking(move || {
         let p = Path::new(&path);
+        if p.as_os_str().is_empty() || !p.is_absolute() || has_unsafe_path_components(p) {
+            return Err(AppError::permission_denied(
+                "不允许定位非绝对路径或非法路径",
+            ));
+        }
         let canon = std::fs::canonicalize(p)
-            .map_err(|_| AppError::invalid_input("目标文件不存在或已被移动"))?;
-        if !canon.exists() {
-            return Err(AppError::invalid_input("目标文件不存在"));
+            .map_err(|_| AppError::permission_denied("目标文件未经授权或已被移动"))?;
+        if !canon.is_file() {
+            return Err(AppError::permission_denied("目标文件不存在或不是常规文件"));
+        }
+        let conn = pool.read_conn()?;
+        let allowed_roots = pool.get_allowed_export_roots(&conn);
+        if !is_path_within_roots(&canon, &allowed_roots) && auth.verify_read_allowed(p).is_err() {
+            return Err(AppError::permission_denied(
+                "仅允许在文件管理器中显示授权导出目录内的产物文件",
+            ));
         }
         let clean = strip_win_verbatim_prefix(&canon.to_string_lossy());
 
@@ -342,6 +380,9 @@ pub async fn show_in_folder(path: String) -> Result<(), AppErrorPayload> {
 }
 
 #[tauri::command]
-pub async fn cancel_task(state: State<'_, AppState>, task_id: String) -> Result<bool, AppErrorPayload> {
+pub async fn cancel_task(
+    state: State<'_, AppState>,
+    task_id: String,
+) -> Result<bool, AppErrorPayload> {
     Ok(state.tasks.cancel(&task_id))
 }

@@ -5,10 +5,10 @@ pub mod excel;
 pub mod json_stream;
 pub mod normalize;
 pub mod numfmt;
-pub mod xml_xsd;
-pub mod yaml_safe;
 #[cfg(test)]
 mod parity_tests;
+pub mod xml_xsd;
+pub mod yaml_safe;
 
 use std::collections::HashMap;
 use std::io::Read;
@@ -17,12 +17,12 @@ use std::time::Instant;
 
 use duckdb::Connection;
 
-use crate::engine::ingest::{emit_progress, ingest_normalized_sheets, NormalizedSheet};
+use crate::engine::ingest::{NormalizedSheet, emit_progress, ingest_normalized_sheets};
 use crate::engine::pool::{DbPool, SheetFormulaCoordMap};
 use crate::error::{AppError, AppResult};
 use crate::import::bounded_io::{
-    check_ole2_encryption, open_shared_readonly, preflight_zip_file, validate_import_file,
-    MAX_CLIPBOARD_BYTES,
+    MAX_CLIPBOARD_BYTES, check_ole2_encryption, open_shared_readonly, preflight_zip_file,
+    validate_import_file,
 };
 use crate::import::delimited::{parse_delimited_workbook, stream_large_delimited_to_db};
 use crate::import::detector::{
@@ -30,7 +30,7 @@ use crate::import::detector::{
     looks_like_spreadsheetml, validate_extension,
 };
 use crate::import::excel::{
-    parse_html_table_workbook, parse_spreadsheetml_workbook, read_binary_workbook, ExcelReadOutcome,
+    ExcelReadOutcome, parse_html_table_workbook, parse_spreadsheetml_workbook, read_binary_workbook,
 };
 use crate::import::json_stream::parse_json_or_jsonl;
 use crate::import::normalize::{normalize_workbook, normalize_workbook_detailed};
@@ -38,9 +38,7 @@ use crate::import::xml_xsd::{parse_xml_sheets, parse_xsd_sheets};
 use crate::import::yaml_safe::parse_yaml_safe;
 use crate::security::sha256_hex;
 use crate::tasks::TaskGuard;
-use crate::types::{
-    ClipboardImportResult, DatasetMeta, ImportOutcomePayload, TaskProgressPayload,
-};
+use crate::types::{ClipboardImportResult, DatasetMeta, ImportOutcomePayload, TaskProgressPayload};
 
 const STREAM_CSV_THRESHOLD_BYTES: u64 = 2 * 1024 * 1024; // >= 2 MB CSV/TSV/TXT uses zero-copy streaming path
 
@@ -183,7 +181,10 @@ pub fn parse_decoded_text(
 ) -> AppResult<ParsedFileResult> {
     let mut notices = Vec::new();
     if encoding != "utf-8" {
-        notices.push(format!("已按 {} 编码读取文件", encoding.to_ascii_uppercase()));
+        notices.push(format!(
+            "已按 {} 编码读取文件",
+            encoding.to_ascii_uppercase()
+        ));
     }
     let body = text.strip_prefix('\u{FEFF}').unwrap_or(text);
     if body.trim().is_empty() {
@@ -289,7 +290,7 @@ pub fn parse_decoded_text(
                     sheets,
                     notices,
                     formulas_pending: false,
-                formula_coord_maps: Vec::new(),
+                    formula_coord_maps: Vec::new(),
                 });
             }
             let sheets = parse_xml_sheets(body)?;
@@ -470,13 +471,21 @@ where
         match parse_html_table_workbook(h, "Sheet1") {
             Ok(wb) => normalize_workbook(&wb, false)?,
             Err(_) => {
-                let delim = if text.contains('\t') { Some(b'\t') } else { None };
+                let delim = if text.contains('\t') {
+                    Some(b'\t')
+                } else {
+                    None
+                };
                 let wb = parse_delimited_workbook(text, "Sheet1", delim)?;
                 normalize_workbook(&wb, false)?
             }
         }
     } else {
-        let delim = if text.contains('\t') { Some(b'\t') } else { None };
+        let delim = if text.contains('\t') {
+            Some(b'\t')
+        } else {
+            None
+        };
         let wb = parse_delimited_workbook(text, "Sheet1", delim)?;
         normalize_workbook(&wb, false)?
     };

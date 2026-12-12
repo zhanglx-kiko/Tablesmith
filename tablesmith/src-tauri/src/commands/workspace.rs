@@ -27,11 +27,21 @@ pub async fn workspace_init(
 
     match res {
         Ok(snap) => {
-            log_cmd_ok("workspace_init", "-", snap.datasets.len() as u64, t0.elapsed().as_millis());
+            log_cmd_ok(
+                "workspace_init",
+                "-",
+                snap.datasets.len() as u64,
+                t0.elapsed().as_millis(),
+            );
             Ok(snap)
         }
         Err(e) => {
-            log_cmd_err("workspace_init", "-", e.code.as_str(), t0.elapsed().as_millis());
+            log_cmd_err(
+                "workspace_init",
+                "-",
+                e.code.as_str(),
+                t0.elapsed().as_millis(),
+            );
             Err(e.to_payload())
         }
     }
@@ -48,7 +58,7 @@ pub async fn workspace_set_active(
         let conn = pool.write_lock()?;
         let now = chrono::Utc::now().timestamp_millis();
         conn.execute(
-            "UPDATE workspace_meta SET active_dataset_index = ?, active_sheet_index = ?, updated_at = ? WHERE schema_version = 1",
+            "UPDATE workspace_meta SET active_dataset_index = ?, active_sheet_index = ?, updated_at = ?",
             duckdb::params![active_dataset_index as i64, active_sheet_index as i64, now],
         )?;
         Ok(())
@@ -97,11 +107,10 @@ pub async fn dataset_remove(
                 if validate_physical_table_name(&st).is_ok() {
                     let _ = conn.execute(&format!("DROP TABLE IF EXISTS {st}"), []);
                 }
-                if let Some(m) = sm {
-                    if validate_physical_table_name(&m).is_ok() {
+                if let Some(m) = sm
+                    && validate_physical_table_name(&m).is_ok() {
                         let _ = conn.execute(&format!("DROP TABLE IF EXISTS {m}"), []);
                     }
-                }
             }
 
             // Drop associated temp views
@@ -117,11 +126,10 @@ pub async fn dataset_remove(
                 if validate_physical_table_name(&pt).is_ok() {
                     let _ = conn.execute(&format!("DROP TABLE IF EXISTS {pt}"), []);
                 }
-                if let Some(m) = pm {
-                    if validate_physical_table_name(&m).is_ok() {
+                if let Some(m) = pm
+                    && validate_physical_table_name(&m).is_ok() {
                         let _ = conn.execute(&format!("DROP TABLE IF EXISTS {m}"), []);
                     }
-                }
                 let _ = conn.execute("DELETE FROM temp_views WHERE temp_sheet_id = ?", [tid]);
             }
 
@@ -153,7 +161,12 @@ pub async fn dataset_remove(
             Ok(v)
         }
         Err(e) => {
-            log_cmd_err("dataset_remove", "-", e.code.as_str(), t0.elapsed().as_millis());
+            log_cmd_err(
+                "dataset_remove",
+                "-",
+                e.code.as_str(),
+                t0.elapsed().as_millis(),
+            );
             Err(e.to_payload())
         }
     }
@@ -180,7 +193,12 @@ pub async fn workspace_vacuum(
             Ok(v)
         }
         Err(e) => {
-            log_cmd_err("workspace_vacuum", "-", e.code.as_str(), t0.elapsed().as_millis());
+            log_cmd_err(
+                "workspace_vacuum",
+                "-",
+                e.code.as_str(),
+                t0.elapsed().as_millis(),
+            );
             Err(e.to_payload())
         }
     }

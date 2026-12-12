@@ -66,14 +66,7 @@ pub async fn query_column_distinct_values(
         let guard = tasks.register_with_interrupt(&task_id, Some(conn.interrupt_handle()))?;
         let sheet = resolve_sheet(&conn, &sheet_id, use_working_steps.unwrap_or(false))?;
         guard.check_cancelled()?;
-        query_distinct_values(
-            &conn,
-            &sheet,
-            col_idx,
-            search.as_deref(),
-            limit,
-            value_mode,
-        )
+        query_distinct_values(&conn, &sheet, col_idx, search.as_deref(), limit, value_mode)
     })
     .await
     .map_err(|e| AppError::db(format!("列去重查询异常：{e}")))?;

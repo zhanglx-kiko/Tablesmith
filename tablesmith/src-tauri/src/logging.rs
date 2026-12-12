@@ -86,10 +86,18 @@ pub fn log_event(
         level,
         target,
         cmd,
-        if safe_task.is_empty() { "-" } else { &safe_task },
+        if safe_task.is_empty() {
+            "-"
+        } else {
+            &safe_task
+        },
         rows,
         elapsed_ms,
-        if safe_status.is_empty() { "ok" } else { &safe_status },
+        if safe_status.is_empty() {
+            "ok"
+        } else {
+            &safe_status
+        },
     );
     if let Ok(mut file) = OpenOptions::new()
         .create(true)

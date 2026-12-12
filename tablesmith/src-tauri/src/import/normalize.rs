@@ -6,9 +6,7 @@ use crate::error::{AppError, AppResult};
 use crate::import::numfmt::{
     display_text_for_cell, is_date_format, resolve_format_code, serial_to_canonical_text,
 };
-use crate::ops::numeric_date::{
-    format_f64_raw, parse_date_cell, parse_numeric_cell, trim_cell_ws,
-};
+use crate::ops::numeric_date::{format_f64_raw, parse_date_cell, parse_numeric_cell, trim_cell_ws};
 use crate::types::{GridCell, MergeRange, RawSheet, RawWorkbook};
 
 const HEADER_SCAN_ROWS: usize = 12;
@@ -90,7 +88,9 @@ fn looks_like_date_text(t: &str) -> bool {
     if t.contains(':') && t.len() <= 8 {
         let parts: Vec<&str> = t.split(':').collect();
         if (parts.len() == 2 || parts.len() == 3)
-            && parts.iter().all(|p| !p.is_empty() && p.len() <= 2 && p.bytes().all(|b| b.is_ascii_digit()))
+            && parts
+                .iter()
+                .all(|p| !p.is_empty() && p.len() <= 2 && p.bytes().all(|b| b.is_ascii_digit()))
         {
             return true;
         }
@@ -196,7 +196,9 @@ fn classify_dates(
         for (c, cell) in row.iter_mut().enumerate() {
             let serial = match cell {
                 GridCell::Number(n) => Some(*n),
-                GridCell::Date { serial: Some(s), .. } => Some(*s),
+                GridCell::Date {
+                    serial: Some(s), ..
+                } => Some(*s),
                 _ => None,
             };
             let Some(serial) = serial else { continue };
@@ -260,17 +262,15 @@ fn fill_vertical_merges(
             .copied()
             .unwrap_or(-1);
         for r in (r1u + 1)..=r2u {
-            if let Some(row) = rows.get_mut(r) {
-                if let Some(slot) = row.get_mut(c1u) {
-                    if *slot == GridCell::Null || matches!(slot, GridCell::Text(s) if s.is_empty())
-                    {
-                        *slot = anchor.clone();
-                        if let Some(fr) = cell_formats.get_mut(r) {
-                            if let Some(fslot) = fr.get_mut(c1u) {
-                                *fslot = anchor_fmt;
-                            }
-                        }
-                    }
+            if let Some(row) = rows.get_mut(r)
+                && let Some(slot) = row.get_mut(c1u)
+                && (*slot == GridCell::Null || matches!(slot, GridCell::Text(s) if s.is_empty()))
+            {
+                *slot = anchor.clone();
+                if let Some(fr) = cell_formats.get_mut(r)
+                    && let Some(fslot) = fr.get_mut(c1u)
+                {
+                    *fslot = anchor_fmt;
                 }
             }
         }
@@ -351,17 +351,18 @@ fn find_block_end(profiles: &[RowProfile], width: usize, from: usize, end: usize
             return end;
         };
         if is_banner(profiles[k]) {
-            if let Some(m) = next_non_empty(profiles, k + 1, end) {
-                if is_header_like(profiles[m], width) && profiles[m].filled >= 2 {
-                    return j;
-                }
+            if let Some(m) = next_non_empty(profiles, k + 1, end)
+                && is_header_like(profiles[m], width)
+                && profiles[m].filled >= 2
+            {
+                return j;
             }
-        } else if k - j >= 2 && is_header_like(profiles[k], width) {
-            if let Some(m) = next_non_empty(profiles, k + 1, end) {
-                if profiles[m].numbers > 0 {
-                    return j;
-                }
-            }
+        } else if k - j >= 2
+            && is_header_like(profiles[k], width)
+            && let Some(m) = next_non_empty(profiles, k + 1, end)
+            && profiles[m].numbers > 0
+        {
+            return j;
         }
     }
     end
@@ -378,9 +379,7 @@ fn is_footer_note_row(
         return false;
     }
     let merged_wide = merges.iter().any(|&[r1, c1, r2, c2]| {
-        (r1 as usize) <= r
-            && (r2 as usize) >= r
-            && ((c2 - c1 + 1) as usize) >= (width / 2).max(2)
+        (r1 as usize) <= r && (r2 as usize) >= r && ((c2 - c1 + 1) as usize) >= (width / 2).max(2)
     });
     if merged_wide {
         return true;
@@ -463,10 +462,10 @@ fn segment(
 
 fn block_title(rows: &[Vec<GridCell>], profiles: &[RowProfile], from: usize, to: usize) -> String {
     for r in (from..to).rev() {
-        if is_banner(profiles[r]) {
-            if let Some(cell) = rows[r].iter().find(|c| cell_kind(c) != CellKind::Empty) {
-                return cell_to_raw_text(cell).trim().to_string();
-            }
+        if is_banner(profiles[r])
+            && let Some(cell) = rows[r].iter().find(|c| cell_kind(c) != CellKind::Empty)
+        {
+            return cell_to_raw_text(cell).trim().to_string();
         }
     }
     String::new()
@@ -493,12 +492,11 @@ fn header_uses_month_style(row: &[GridCell]) -> bool {
 }
 
 fn header_cell_text(cell: &GridCell, month_style: bool) -> String {
-    if month_style {
-        if let GridCell::Date { date, .. } = cell {
-            if date.len() >= 7 {
-                return date[..7].to_string();
-            }
-        }
+    if month_style
+        && let GridCell::Date { date, .. } = cell
+        && date.len() >= 7
+    {
+        return date[..7].to_string();
     }
     let raw = cell_to_raw_text(cell);
     raw.split_whitespace().collect::<Vec<_>>().join(" ")
@@ -735,10 +733,10 @@ pub fn normalize_sheet_detailed(
                 } else {
                     None
                 };
-                if let Some(disp) = display_text_for_cell(cell, code, spreadsheet, date1904) {
-                    if disp != raw_text {
-                        out_display.push((out_r, out_c, disp));
-                    }
+                if let Some(disp) = display_text_for_cell(cell, code, spreadsheet, date1904)
+                    && disp != raw_text
+                {
+                    out_display.push((out_r, out_c, disp));
                 }
                 if let Some(&f) = formula_at.get(&(src_r, src_c)) {
                     out_formulas.push((out_r, out_c, f.to_string()));

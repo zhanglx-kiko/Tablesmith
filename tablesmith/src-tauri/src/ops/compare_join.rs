@@ -1,11 +1,11 @@
 use std::collections::{HashMap, HashSet};
 
-use duckdb::types::Value as DuckValue;
 use duckdb::Connection;
+use duckdb::types::Value as DuckValue;
 
 use crate::engine::ingest::profile_duckdb_table;
 use crate::engine::query_builder::build_query_parts;
-use crate::engine::schema::{create_data_table_sql, ResolvedSheet, MAX_COLUMNS, MAX_ROWS};
+use crate::engine::schema::{MAX_COLUMNS, MAX_ROWS, ResolvedSheet, create_data_table_sql};
 use crate::error::{AppError, AppResult};
 use crate::security::new_hex_id;
 use crate::types::{
@@ -210,7 +210,13 @@ pub fn execute_compare_to_temp(
     let build_alias_key = |alias: &str, col_indices: &[usize]| -> (String, String) {
         let key_parts: Vec<String> = col_indices
             .iter()
-            .map(|&ci| sql_norm_key(&format!("{alias}.c_{ci}"), config.ignore_trim, config.ignore_case))
+            .map(|&ci| {
+                sql_norm_key(
+                    &format!("{alias}.c_{ci}"),
+                    config.ignore_trim,
+                    config.ignore_case,
+                )
+            })
             .collect();
         let any_empty: Vec<String> = col_indices
             .iter()
@@ -338,7 +344,10 @@ pub fn execute_compare_to_temp(
         let b_src_cte = if baseline.edits_table.is_some() {
             let mut b_cols_sel = vec!["s.__row_id AS __row_id".to_string()];
             for (i, fl) in baseline.companion_flags.iter().enumerate() {
-                b_cols_sel.push(format!("COALESCE({}, '') AS c_{i}", b_parts.eff_raw(baseline, i)));
+                b_cols_sel.push(format!(
+                    "COALESCE({}, '') AS c_{i}",
+                    b_parts.eff_raw(baseline, i)
+                ));
                 if fl.has_num {
                     b_cols_sel.push(format!("{} AS n_{i}", b_parts.eff_num(baseline, i)));
                 }
@@ -358,7 +367,10 @@ pub fn execute_compare_to_temp(
         let t_src_cte = if target.edits_table.is_some() {
             let mut t_cols_sel = vec!["s.__row_id AS __row_id".to_string()];
             for (i, fl) in target.companion_flags.iter().enumerate() {
-                t_cols_sel.push(format!("COALESCE({}, '') AS c_{i}", t_parts.eff_raw(target, i)));
+                t_cols_sel.push(format!(
+                    "COALESCE({}, '') AS c_{i}",
+                    t_parts.eff_raw(target, i)
+                ));
                 if fl.has_num {
                     t_cols_sel.push(format!("{} AS n_{i}", t_parts.eff_num(target, i)));
                 }
@@ -576,7 +588,8 @@ pub fn execute_compare_to_temp(
         let mut removed: i64 = 0;
         let mut total_result_rows: i64 = 0;
         {
-            let mut stmt = conn.prepare(&format!("SELECT c_0, COUNT(*) FROM {tv_tbl} GROUP BY c_0"))?;
+            let mut stmt =
+                conn.prepare(&format!("SELECT c_0, COUNT(*) FROM {tv_tbl} GROUP BY c_0"))?;
             let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))?;
             for item in rows {
                 let (status, cnt) = item?;
@@ -658,10 +671,8 @@ pub fn execute_join_to_temp(
     let l_parts = build_query_parts(left, &[], &[], ValueMode::Raw, &l_all, &[])?;
     let r_parts = build_query_parts(right, &[], &[], ValueMode::Raw, &r_all, &[])?;
 
-    let (l_key_expr, l_empty_expr) =
-        build_composite_key_expr(left, &l_parts, &l_keys, true, true);
-    let (r_key_expr, r_empty_expr) =
-        build_composite_key_expr(right, &r_parts, &r_keys, true, true);
+    let (l_key_expr, l_empty_expr) = build_composite_key_expr(left, &l_parts, &l_keys, true, true);
+    let (r_key_expr, r_empty_expr) = build_composite_key_expr(right, &r_parts, &r_keys, true, true);
 
     let tmp_id = new_hex_id();
     let l_tmp = format!("_jn_l_{tmp_id}");
@@ -833,7 +844,9 @@ pub fn execute_union_to_temp(
     DiffOrJoinSummary,
 )> {
     if sheets.len() < 2 || sheets.len() > 50 {
-        return Err(AppError::invalid_input("纵向合并工作表数量必须在 2 ~ 50 张之间"));
+        return Err(AppError::invalid_input(
+            "纵向合并工作表数量必须在 2 ~ 50 张之间",
+        ));
     }
 
     let mut out_headers: Vec<String> = Vec::new();
@@ -914,7 +927,10 @@ pub fn execute_union_to_temp(
                         .join(", "),
                     parts.from_joins
                 ))?;
-                let mut sub_projs = vec![format!("{sh_ord} AS __sh_ord"), "__row_id AS __src_rid".to_string()];
+                let mut sub_projs = vec![
+                    format!("{sh_ord} AS __sh_ord"),
+                    "__row_id AS __src_rid".to_string(),
+                ];
                 for (oi, oh) in out_headers.iter().enumerate() {
                     if include_source_column && oi + 1 == out_headers.len() {
                         // param already pushed above

@@ -1,7 +1,7 @@
 use std::time::Instant;
 
-use tauri::ipc::Channel;
 use tauri::State;
+use tauri::ipc::Channel;
 
 use crate::commands::AppState;
 use crate::engine::ingest::emit_progress;
@@ -103,7 +103,12 @@ pub async fn compare_sheets(
             Ok(v)
         }
         Err(e) => {
-            log_cmd_err("compare_sheets", &tid_log, e.code.as_str(), t0.elapsed().as_millis());
+            log_cmd_err(
+                "compare_sheets",
+                &tid_log,
+                e.code.as_str(),
+                t0.elapsed().as_millis(),
+            );
             Err(e.to_payload())
         }
     }
@@ -223,7 +228,12 @@ pub async fn join_or_union_sheets(
             Ok(v)
         }
         Err(e) => {
-            log_cmd_err("join_or_union_sheets", &tid_log, e.code.as_str(), t0.elapsed().as_millis());
+            log_cmd_err(
+                "join_or_union_sheets",
+                &tid_log,
+                e.code.as_str(),
+                t0.elapsed().as_millis(),
+            );
             Err(e.to_payload())
         }
     }

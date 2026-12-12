@@ -1,16 +1,18 @@
 use std::collections::HashMap;
 use std::io::{BufReader, Read, Seek};
 use std::path::Path;
-use std::sync::atomic::AtomicU64;
 use std::sync::Arc;
+use std::sync::atomic::AtomicU64;
 
 use calamine::{Data, Range, Reader, SheetType, SheetVisible, Sheets};
 use quick_xml::events::{BytesStart, Event};
-use quick_xml::Reader as XmlReader;
+use quick_xml::{Reader as XmlReader, XmlVersion};
 use zip::ZipArchive;
 
 use crate::error::{AppError, AppResult};
-use crate::import::bounded_io::{open_shared_readonly, read_bounded_to_string, read_bounded_to_vec};
+use crate::import::bounded_io::{
+    open_shared_readonly, read_bounded_to_string, read_bounded_to_vec,
+};
 use crate::import::xml_xsd::decode_xml_entities;
 use crate::types::{GridCell, MergeRange, RawSheet, RawWorkbook};
 
@@ -36,16 +38,30 @@ pub struct SheetFormats {
 
 // ==================== OOXML (xlsx / xlsm) Format, Whitespace & Array Formula Reader ====================
 
-fn xml_attr(e: &BytesStart<'_>, name: &[u8]) -> Option<String> {
-    let decoder = XmlReader::from_str("").decoder();
+fn xml_attr(e: &BytesStart<'_>, name: &str) -> Option<String> {
     e.attributes()
         .flatten()
         .find(|a| a.key.local_name().as_ref() == name)
         .and_then(|a| {
-            a.decode_and_unescape_value(decoder)
+            a.normalized_value(XmlVersion::Implicit1_0)
                 .ok()
                 .map(|v| v.into_owned())
         })
+}
+
+fn resolve_general_ref(r: &quick_xml::events::BytesRef<'_>) -> Option<String> {
+    if let Some(ch) = r.resolve_char_ref().ok().flatten() {
+        return Some(ch.to_string());
+    }
+    match r.as_ref() {
+        "lt" => Some("<".to_string()),
+        "gt" => Some(">".to_string()),
+        "amp" => Some("&".to_string()),
+        "quot" => Some("\"".to_string()),
+        "apos" => Some("'".to_string()),
+        "nbsp" => Some("\u{00A0}".to_string()),
+        _ => None,
+    }
 }
 
 fn read_zip_str<R: Read + Seek>(
@@ -74,7 +90,9 @@ fn parse_cell_ref(r: &str) -> Option<(u32, u32)> {
         if !ch.is_ascii_alphabetic() {
             return None;
         }
-        col = col.checked_mul(26)?.checked_add(ch.to_ascii_uppercase() as u32 - 'A' as u32 + 1)?;
+        col = col
+            .checked_mul(26)?
+            .checked_add(ch.to_ascii_uppercase() as u32 - 'A' as u32 + 1)?;
     }
     let row: u32 = digits.parse().ok()?;
     Some((row.checked_sub(1)?, col.checked_sub(1)?))
@@ -101,10 +119,9 @@ fn read_relationships<R: Read + Seek>(
         loop {
             match reader.read_event() {
                 Ok(Event::Start(e)) | Ok(Event::Empty(e))
-                    if e.local_name().as_ref() == b"Relationship" =>
+                    if e.local_name().as_ref() == "Relationship" =>
                 {
-                    if let (Some(id), Some(target)) = (xml_attr(&e, b"Id"), xml_attr(&e, b"Target"))
-                    {
+                    if let (Some(id), Some(target)) = (xml_attr(&e, "Id"), xml_attr(&e, "Target")) {
                         rels.insert(id, resolve_rel_target(&target));
                     }
                 }
@@ -124,25 +141,24 @@ fn style_codes(styles: &str) -> Vec<String> {
     loop {
         match reader.read_event() {
             Ok(Event::Start(e)) | Ok(Event::Empty(e)) => match e.local_name().as_ref() {
-                b"numFmt" => {
+                "numFmt" => {
                     if let (Some(id), Some(code)) =
-                        (xml_attr(&e, b"numFmtId"), xml_attr(&e, b"formatCode"))
+                        (xml_attr(&e, "numFmtId"), xml_attr(&e, "formatCode"))
+                        && let Ok(id) = id.parse()
                     {
-                        if let Ok(id) = id.parse() {
-                            custom.insert(id, code);
-                        }
+                        custom.insert(id, code);
                     }
                 }
-                b"cellXfs" => in_cell_xfs = true,
-                b"xf" if in_cell_xfs => {
-                    let id: u32 = xml_attr(&e, b"numFmtId")
+                "cellXfs" => in_cell_xfs = true,
+                "xf" if in_cell_xfs => {
+                    let id: u32 = xml_attr(&e, "numFmtId")
                         .and_then(|v| v.parse().ok())
                         .unwrap_or(0);
                     xfs.push(custom.get(&id).cloned().unwrap_or_else(|| format!("#{id}")));
                 }
                 _ => {}
             },
-            Ok(Event::End(e)) if e.local_name().as_ref() == b"cellXfs" => in_cell_xfs = false,
+            Ok(Event::End(e)) if e.local_name().as_ref() == "cellXfs" => in_cell_xfs = false,
             Ok(Event::Eof) | Err(_) => break,
             _ => {}
         }
@@ -160,13 +176,11 @@ fn xlsx_sheet_parts<R: Read + Seek>(
         let mut reader = XmlReader::from_str(&xml);
         loop {
             match reader.read_event() {
-                Ok(Event::Start(e)) | Ok(Event::Empty(e))
-                    if e.local_name().as_ref() == b"sheet" =>
-                {
-                    if let (Some(name), Some(rid)) = (xml_attr(&e, b"name"), xml_attr(&e, b"id")) {
-                        if let Some(part) = rels.get(&rid) {
-                            out.insert(name, part.clone());
-                        }
+                Ok(Event::Start(e)) | Ok(Event::Empty(e)) if e.local_name().as_ref() == "sheet" => {
+                    if let (Some(name), Some(rid)) = (xml_attr(&e, "name"), xml_attr(&e, "id"))
+                        && let Some(part) = rels.get(&rid)
+                    {
+                        out.insert(name, part.clone());
                     }
                 }
                 Ok(Event::Eof) | Err(_) => break,
@@ -180,7 +194,7 @@ fn xlsx_sheet_parts<R: Read + Seek>(
 const XML_WS: &[char] = &[' ', '\t', '\n', '\r'];
 
 fn preserves_space(e: &BytesStart<'_>) -> bool {
-    xml_attr(e, b"space").as_deref() == Some("preserve")
+    xml_attr(e, "space").as_deref() == Some("preserve")
 }
 
 fn excel_ws_text(raw: &str, preserve: bool) -> String {
@@ -194,33 +208,55 @@ fn excel_ws_text(raw: &str, preserve: bool) -> String {
 fn read_shared_strings(xml: &str) -> Vec<(String, String)> {
     let mut out = Vec::new();
     let mut reader = XmlReader::from_str(xml);
-    let (mut raw, mut excel) = (String::new(), String::new());
+    reader.config_mut().trim_text(false);
+    let (mut raw, mut excel, mut t_buf) = (String::new(), String::new(), String::new());
     let mut in_t: Option<bool> = None;
     let mut in_rph = false;
     loop {
         match reader.read_event() {
             Ok(Event::Start(e)) => match e.local_name().as_ref() {
-                b"si" => {
+                "si" => {
                     raw.clear();
                     excel.clear();
                 }
-                b"rPh" => in_rph = true,
-                b"t" if !in_rph => in_t = Some(preserves_space(&e)),
+                "rPh" => in_rph = true,
+                "t" if !in_rph => {
+                    in_t = Some(preserves_space(&e));
+                    t_buf.clear();
+                }
                 _ => {}
             },
             Ok(Event::Text(t)) => {
-                if let (Some(preserve), Ok(text)) = (in_t, t.unescape()) {
-                    raw.push_str(&text);
-                    excel.push_str(&excel_ws_text(&text, preserve));
+                if in_t.is_some() {
+                    let text = t.xml_content(XmlVersion::Implicit1_0);
+                    t_buf.push_str(&text);
+                }
+            }
+            Ok(Event::GeneralRef(gr)) => {
+                if in_t.is_some()
+                    && let Some(resolved) = resolve_general_ref(&gr)
+                {
+                    t_buf.push_str(&resolved);
+                }
+            }
+            Ok(Event::CData(c)) => {
+                if in_t.is_some() {
+                    t_buf.push_str(c.as_ref());
                 }
             }
             Ok(Event::End(e)) => match e.local_name().as_ref() {
-                b"t" => in_t = None,
-                b"rPh" => in_rph = false,
-                b"si" => out.push((std::mem::take(&mut raw), std::mem::take(&mut excel))),
+                "t" => {
+                    if let Some(preserve) = in_t.take() {
+                        raw.push_str(&t_buf);
+                        excel.push_str(&excel_ws_text(&t_buf, preserve));
+                        t_buf.clear();
+                    }
+                }
+                "rPh" => in_rph = false,
+                "si" => out.push((std::mem::take(&mut raw), std::mem::take(&mut excel))),
                 _ => {}
             },
-            Ok(Event::Empty(e)) if e.local_name().as_ref() == b"si" => {
+            Ok(Event::Empty(e)) if e.local_name().as_ref() == "si" => {
                 out.push((String::new(), String::new()));
             }
             Ok(Event::Eof) | Err(_) => break,
@@ -235,48 +271,45 @@ fn sheet_cell_styles(xml: &str, xfs: &[String], shared: &[(String, String)]) -> 
     let mut index: HashMap<String, u32> = HashMap::new();
     let shared_has_ws_diff = shared.iter().any(|(r, x)| r != x);
     let mut reader = XmlReader::from_str(xml);
+    reader.config_mut().trim_text(false);
     let mut cur_row: Option<u32> = None;
     let mut next_col: u32 = 0;
 
-    let mut cell: Option<((u32, u32), &'static [u8])> = None;
-    let (mut raw, mut excel) = (String::new(), String::new());
+    let mut cell: Option<((u32, u32), &'static str)> = None;
+    let (mut raw, mut excel, mut t_buf) = (String::new(), String::new(), String::new());
     let mut text_el: Option<bool> = None;
     let mut in_rph = false;
 
     loop {
         match reader.read_event() {
-            Ok(Event::Start(e)) if e.local_name().as_ref() == b"row" => {
-                let r_num = xml_attr(&e, b"r")
+            Ok(Event::Start(e)) if e.local_name().as_ref() == "row" => {
+                let r_num = xml_attr(&e, "r")
                     .and_then(|v| v.parse::<u32>().ok())
                     .and_then(|v| v.checked_sub(1))
                     .unwrap_or_else(|| cur_row.map_or(0, |r| r + 1));
                 cur_row = Some(r_num);
                 next_col = 0;
             }
-            Ok(Event::Start(e)) | Ok(Event::Empty(e)) if e.local_name().as_ref() == b"c" => {
+            Ok(Event::Start(e)) | Ok(Event::Empty(e)) if e.local_name().as_ref() == "c" => {
                 // Single-pass attribute scan avoids 3x linear scans and String allocations per cell
                 let mut pos: Option<(u32, u32)> = None;
-                let mut cell_t: Option<&'static [u8]> = None;
+                let mut cell_t: Option<&'static str> = None;
                 let mut style_idx: Option<usize> = None;
                 for attr in e.attributes().flatten() {
                     match attr.key.local_name().as_ref() {
-                        b"r" => {
-                            if let Ok(s) = std::str::from_utf8(attr.value.as_ref()) {
-                                pos = parse_cell_ref(s);
-                            }
+                        "r" => {
+                            pos = parse_cell_ref(attr.value.as_ref());
                         }
-                        b"t" => {
+                        "t" => {
                             cell_t = match attr.value.as_ref() {
-                                b"s" => Some(b"s"),
-                                b"inlineStr" => Some(b"inlineStr"),
-                                b"str" => Some(b"str"),
+                                "s" => Some("s"),
+                                "inlineStr" => Some("inlineStr"),
+                                "str" => Some("str"),
                                 _ => None,
                             };
                         }
-                        b"s" => {
-                            if let Ok(s) = std::str::from_utf8(attr.value.as_ref()) {
-                                style_idx = s.parse::<usize>().ok();
-                            }
+                        "s" => {
+                            style_idx = attr.value.as_ref().parse::<usize>().ok();
                         }
                         _ => {}
                     }
@@ -286,12 +319,12 @@ fn sheet_cell_styles(xml: &str, xfs: &[String], shared: &[(String, String)]) -> 
                     cur_row = Some(r);
                     next_col = c + 1;
                 }
-                if let (Some(pos), Some(t)) = (pos, cell_t) {
-                    if t != b"s" || shared_has_ws_diff {
-                        cell = Some((pos, t));
-                        raw.clear();
-                        excel.clear();
-                    }
+                if let (Some(pos), Some(t)) = (pos, cell_t)
+                    && (t != "s" || shared_has_ws_diff)
+                {
+                    cell = Some((pos, t));
+                    raw.clear();
+                    excel.clear();
                 }
                 let Some(s) = style_idx else {
                     continue;
@@ -309,35 +342,55 @@ fn sheet_cell_styles(xml: &str, xfs: &[String], shared: &[(String, String)]) -> 
                 formats.cells.insert(pos, i);
             }
             Ok(Event::Start(e)) | Ok(Event::Empty(e))
-                if e.local_name().as_ref() == b"f"
-                    && xml_attr(&e, b"t").as_deref() == Some("array") =>
+                if e.local_name().as_ref() == "f"
+                    && xml_attr(&e, "t").as_deref() == Some("array") =>
             {
-                if let Some((a, b)) = xml_attr(&e, b"ref")
+                if let Some((a, b)) = xml_attr(&e, "ref")
                     .as_deref()
                     .and_then(|r| r.split_once(':'))
+                    && let (Some(a), Some(b)) = (parse_cell_ref(a), parse_cell_ref(b))
                 {
-                    if let (Some(a), Some(b)) = (parse_cell_ref(a), parse_cell_ref(b)) {
-                        formats.arrays.push((a.0, a.1, b.0, b.1));
-                    }
+                    formats.arrays.push((a.0, a.1, b.0, b.1));
                 }
             }
             Ok(Event::Start(e)) if cell.is_some() => match e.local_name().as_ref() {
-                b"rPh" => in_rph = true,
-                b"v" | b"t" if !in_rph => text_el = Some(preserves_space(&e)),
+                "rPh" => in_rph = true,
+                "v" | "t" if !in_rph => {
+                    text_el = Some(preserves_space(&e));
+                    t_buf.clear();
+                }
                 _ => {}
             },
             Ok(Event::Text(t)) => {
-                if let (Some(preserve), Ok(text)) = (text_el, t.unescape()) {
-                    raw.push_str(&text);
-                    excel.push_str(&excel_ws_text(&text, preserve));
+                if text_el.is_some() {
+                    let text = t.xml_content(XmlVersion::Implicit1_0);
+                    t_buf.push_str(&text);
+                }
+            }
+            Ok(Event::GeneralRef(gr)) => {
+                if text_el.is_some()
+                    && let Some(resolved) = resolve_general_ref(&gr)
+                {
+                    t_buf.push_str(&resolved);
+                }
+            }
+            Ok(Event::CData(c)) => {
+                if text_el.is_some() {
+                    t_buf.push_str(c.as_ref());
                 }
             }
             Ok(Event::End(e)) => match e.local_name().as_ref() {
-                b"v" | b"t" => text_el = None,
-                b"rPh" => in_rph = false,
-                b"c" => {
+                "v" | "t" => {
+                    if let Some(preserve) = text_el.take() {
+                        raw.push_str(&t_buf);
+                        excel.push_str(&excel_ws_text(&t_buf, preserve));
+                        t_buf.clear();
+                    }
+                }
+                "rPh" => in_rph = false,
+                "c" => {
                     if let Some((pos, t)) = cell.take() {
-                        let pair = if t == b"s" {
+                        let pair = if t == "s" {
                             raw.trim()
                                 .parse::<usize>()
                                 .ok()
@@ -346,10 +399,10 @@ fn sheet_cell_styles(xml: &str, xfs: &[String], shared: &[(String, String)]) -> 
                         } else {
                             Some((std::mem::take(&mut raw), std::mem::take(&mut excel)))
                         };
-                        if let Some((r, x)) = pair {
-                            if r != x {
-                                formats.texts.insert(pos, x);
-                            }
+                        if let Some((r, x)) = pair
+                            && r != x
+                        {
+                            formats.texts.insert(pos, x);
                         }
                     }
                 }
@@ -375,8 +428,8 @@ fn xlsx_workbook_flags<R: Read + Seek>(
     loop {
         match reader.read_event() {
             Ok(Event::Start(e)) | Ok(Event::Empty(e)) => match e.local_name().as_ref() {
-                b"workbookPr" => date1904 = truthy(xml_attr(&e, b"date1904")),
-                b"calcPr" => recalc = truthy(xml_attr(&e, b"fullCalcOnLoad")),
+                "workbookPr" => date1904 = truthy(xml_attr(&e, "date1904")),
+                "calcPr" => recalc = truthy(xml_attr(&e, "fullCalcOnLoad")),
                 _ => {}
             },
             Ok(Event::Eof) | Err(_) => return (date1904, recalc),
@@ -544,23 +597,33 @@ pub fn read_xlsb_formats<R: Read + Seek>(reader: R) -> WorkbookFormats {
             }
             0x0269 => in_cell_xfs = true,
             0x026A => in_cell_xfs = false,
-            0x002F if in_cell_xfs => xfs.push(code_for_id(u16_at(d, 2).unwrap_or(0) as u32, &custom)),
+            0x002F if in_cell_xfs => {
+                xfs.push(code_for_id(u16_at(d, 2).unwrap_or(0) as u32, &custom))
+            }
             _ => {}
         }
     }
 
-    let rels = read_relationships(&mut zip, "xl/_rels/workbook.bin.rels", Arc::clone(&total_bytes));
+    let rels = read_relationships(
+        &mut zip,
+        "xl/_rels/workbook.bin.rels",
+        Arc::clone(&total_bytes),
+    );
     let mut parts = Vec::new();
     if let Some(wb) = wb_bin {
         for (typ, d) in (XlsbRecords { b: &wb, pos: 0 }) {
             if typ != 0x009C {
                 continue;
             }
-            let Some(rel_len) = u32_at(d, 8) else { continue };
+            let Some(rel_len) = u32_at(d, 8) else {
+                continue;
+            };
             if rel_len == 0xFFFF_FFFF {
                 continue;
             }
-            let Some(rel) = wide_str(&d[8..]) else { continue };
+            let Some(rel) = wide_str(&d[8..]) else {
+                continue;
+            };
             let name_at = 12 + rel_len as usize * 2;
             let Some(name) = d.get(name_at..).and_then(wide_str) else {
                 continue;
@@ -583,12 +646,11 @@ pub fn read_xlsb_formats<R: Read + Seek>(reader: R) -> WorkbookFormats {
                         if typ != 0x0001 && !empty_text {
                             b.out.valued += 1;
                         }
-                        if typ == 0x000B {
-                            if let (Some(col), Some(code)) =
+                        if typ == 0x000B
+                            && let (Some(col), Some(code)) =
                                 (u32_at(d, 0), d.get(8).and_then(|&e| xlsb_error_text(e)))
-                            {
-                                b.out.errors.push(((row, col), code));
-                            }
+                        {
+                            b.out.errors.push(((row, col), code));
                         }
                         if let (Some(col), Some(lo), Some(hi)) =
                             (u32_at(d, 0), u16_at(d, 4), d.get(6))
@@ -714,7 +776,9 @@ pub fn read_xls_formats<R: Read + Seek>(reader: R) -> WorkbookFormats {
         ..Default::default()
     };
     for (pos, name) in sheets {
-        let Some(sub) = stream.get(pos..) else { continue };
+        let Some(sub) = stream.get(pos..) else {
+            continue;
+        };
         let mut b = FmtBuilder::default();
         for (typ, d) in (BiffRecords { b: sub, pos: 0 }) {
             match typ {
@@ -726,10 +790,9 @@ pub fn read_xls_formats<R: Read + Seek>(reader: R) -> WorkbookFormats {
                         b.out.valued += 1;
                     }
                     if let (Some(r), Some(c), Some(x)) = (u16_at(d, 0), u16_at(d, 2), u16_at(d, 4))
+                        && let Some(code) = xfs.get(x as usize)
                     {
-                        if let Some(code) = xfs.get(x as usize) {
-                            b.put((r as u32, c as u32), code);
-                        }
+                        b.put((r as u32, c as u32), code);
                     }
                 }
                 0x00BD | 0x00BE => {
@@ -929,7 +992,10 @@ fn relative_merges(dims: &[calamine::Dimensions], origin: (u32, u32)) -> Vec<Mer
         .collect()
 }
 
-fn sheet_merges<RS: Read + Seek>(workbook: &mut Sheets<RS>, name: &str) -> Vec<calamine::Dimensions> {
+fn sheet_merges<RS: Read + Seek>(
+    workbook: &mut Sheets<RS>,
+    name: &str,
+) -> Vec<calamine::Dimensions> {
     match workbook {
         Sheets::Xlsx(x) => x.merge_cells_by_sheet_name(name).unwrap_or_default(),
         Sheets::Xls(x) => x.merge_cells_by_sheet_name(name).unwrap_or_default(),
@@ -1201,7 +1267,9 @@ pub fn parse_html_table_workbook(html: &str, default_sheet_name: &str) -> AppRes
             *c_idx += 1;
         }
         let start_c = *c_idx;
-        let text = buf.trim_matches(|c: char| c == ' ' || c == '\t' || c == '\r' || c == '\n').to_string();
+        let text = buf
+            .trim_matches(|c: char| c == ' ' || c == '\t' || c == '\r' || c == '\n')
+            .to_string();
         buf.clear();
 
         if rows.len() <= r_idx {
@@ -1235,7 +1303,7 @@ pub fn parse_html_table_workbook(html: &str, default_sheet_name: &str) -> AppRes
     loop {
         match reader.read_event() {
             Ok(Event::Start(e)) => {
-                let tag = String::from_utf8_lossy(e.local_name().as_ref()).to_ascii_lowercase();
+                let tag = e.local_name().as_ref().to_ascii_lowercase();
                 if matches!(tag.as_str(), "script" | "style") {
                     skip_depth += 1;
                     continue;
@@ -1290,11 +1358,11 @@ pub fn parse_html_table_workbook(html: &str, default_sheet_name: &str) -> AppRes
                         }
                         in_cell = true;
                         cell_buf.clear();
-                        cur_colspan = xml_attr(&e, b"colspan")
+                        cur_colspan = xml_attr(&e, "colspan")
                             .and_then(|v| v.parse::<usize>().ok())
                             .filter(|&n| (1..=64).contains(&n))
                             .unwrap_or(1);
-                        cur_rowspan = xml_attr(&e, b"rowspan")
+                        cur_rowspan = xml_attr(&e, "rowspan")
                             .and_then(|v| v.parse::<usize>().ok())
                             .filter(|&n| (1..=1024).contains(&n))
                             .unwrap_or(1);
@@ -1307,7 +1375,7 @@ pub fn parse_html_table_workbook(html: &str, default_sheet_name: &str) -> AppRes
                 if skip_depth > 0 {
                     continue;
                 }
-                let tag = String::from_utf8_lossy(e.local_name().as_ref()).to_ascii_lowercase();
+                let tag = e.local_name().as_ref().to_ascii_lowercase();
                 if tag == "br" && in_cell {
                     cell_buf.push('\n');
                 } else if matches!(tag.as_str(), "td" | "th") && in_table {
@@ -1315,11 +1383,11 @@ pub fn parse_html_table_workbook(html: &str, default_sheet_name: &str) -> AppRes
                         in_tr = true;
                         cur_col_idx = 0;
                     }
-                    let cs = xml_attr(&e, b"colspan")
+                    let cs = xml_attr(&e, "colspan")
                         .and_then(|v| v.parse::<usize>().ok())
                         .filter(|&n| (1..=64).contains(&n))
                         .unwrap_or(1);
-                    let rs = xml_attr(&e, b"rowspan")
+                    let rs = xml_attr(&e, "rowspan")
                         .and_then(|v| v.parse::<usize>().ok())
                         .filter(|&n| (1..=1024).contains(&n))
                         .unwrap_or(1);
@@ -1337,12 +1405,19 @@ pub fn parse_html_table_workbook(html: &str, default_sheet_name: &str) -> AppRes
                 }
             }
             Ok(Event::Text(t)) if in_cell && skip_depth == 0 => {
-                let raw = String::from_utf8_lossy(t.as_ref());
-                let decoded = decode_xml_entities(&raw, &empty_entities, &mut budget, 0)?;
+                let decoded = decode_xml_entities(t.as_ref(), &empty_entities, &mut budget, 0)?;
                 cell_buf.push_str(&decoded);
             }
+            Ok(Event::GeneralRef(gr)) if in_cell && skip_depth == 0 => {
+                let token = format!("&{};", gr.as_ref());
+                let decoded = decode_xml_entities(&token, &empty_entities, &mut budget, 0)?;
+                cell_buf.push_str(&decoded);
+            }
+            Ok(Event::CData(c)) if in_cell && skip_depth == 0 => {
+                cell_buf.push_str(c.as_ref());
+            }
             Ok(Event::End(e)) => {
-                let tag = String::from_utf8_lossy(e.local_name().as_ref()).to_ascii_lowercase();
+                let tag = e.local_name().as_ref().to_ascii_lowercase();
                 if matches!(tag.as_str(), "script" | "style") {
                     skip_depth = skip_depth.saturating_sub(1);
                     continue;
@@ -1478,28 +1553,29 @@ pub fn parse_spreadsheetml_workbook(xml: &str) -> AppResult<RawWorkbook> {
     loop {
         match reader.read_event() {
             Ok(Event::Start(e)) => match e.local_name().as_ref() {
-                b"Worksheet" => {
-                    cur_name = xml_attr(&e, b"Name").or_else(|| Some(format!("Sheet{}", sheets.len() + 1)));
+                "Worksheet" => {
+                    cur_name =
+                        xml_attr(&e, "Name").or_else(|| Some(format!("Sheet{}", sheets.len() + 1)));
                     cur_rows.clear();
                     cur_merges.clear();
                     cur_formulas.clear();
                     cur_row_idx = 0;
                 }
-                b"Row" if cur_name.is_some() => {
-                    if let Some(idx) = xml_attr(&e, b"Index").and_then(|v| v.parse::<usize>().ok()) {
+                "Row" if cur_name.is_some() => {
+                    if let Some(idx) = xml_attr(&e, "Index").and_then(|v| v.parse::<usize>().ok()) {
                         cur_row_idx = idx.saturating_sub(1);
                     }
                     in_row = true;
                     cur_col_idx = 0;
                 }
-                b"Cell" if in_row => {
-                    if let Some(idx) = xml_attr(&e, b"Index").and_then(|v| v.parse::<usize>().ok()) {
+                "Cell" if in_row => {
+                    if let Some(idx) = xml_attr(&e, "Index").and_then(|v| v.parse::<usize>().ok()) {
                         cur_col_idx = idx.saturating_sub(1);
                     }
-                    let merge_across = xml_attr(&e, b"MergeAcross")
+                    let merge_across = xml_attr(&e, "MergeAcross")
                         .and_then(|v| v.parse::<usize>().ok())
                         .unwrap_or(0);
-                    let merge_down = xml_attr(&e, b"MergeDown")
+                    let merge_down = xml_attr(&e, "MergeDown")
                         .and_then(|v| v.parse::<usize>().ok())
                         .unwrap_or(0);
                     if merge_across > 0 || merge_down > 0 {
@@ -1510,40 +1586,51 @@ pub fn parse_spreadsheetml_workbook(xml: &str) -> AppResult<RawWorkbook> {
                             (cur_col_idx + merge_across) as u32,
                         ]);
                     }
-                    if let Some(formula) = xml_attr(&e, b"Formula") {
+                    if let Some(formula) = xml_attr(&e, "Formula") {
                         let f = formula.strip_prefix('=').unwrap_or(&formula);
                         if !f.is_empty() {
-                            cur_formulas.push((cur_row_idx as u32, cur_col_idx as u32, f.to_string()));
+                            cur_formulas.push((
+                                cur_row_idx as u32,
+                                cur_col_idx as u32,
+                                f.to_string(),
+                            ));
                         }
                     }
                     in_cell = true;
                     data_buf.clear();
                 }
-                b"Data" if in_cell => {
+                "Data" if in_cell => {
                     in_data = true;
-                    data_type = xml_attr(&e, b"Type").unwrap_or_else(|| "String".to_string());
+                    data_type = xml_attr(&e, "Type").unwrap_or_else(|| "String".to_string());
                     data_buf.clear();
                 }
                 _ => {}
             },
             Ok(Event::Empty(e)) => {
-                if e.local_name().as_ref() == b"Cell" && in_row {
-                    if let Some(idx) = xml_attr(&e, b"Index").and_then(|v| v.parse::<usize>().ok()) {
+                if e.local_name().as_ref() == "Cell" && in_row {
+                    if let Some(idx) = xml_attr(&e, "Index").and_then(|v| v.parse::<usize>().ok()) {
                         cur_col_idx = idx.saturating_sub(1);
                     }
-                    let merge_across = xml_attr(&e, b"MergeAcross")
+                    let merge_across = xml_attr(&e, "MergeAcross")
                         .and_then(|v| v.parse::<usize>().ok())
                         .unwrap_or(0);
                     cur_col_idx += 1 + merge_across;
                 }
             }
             Ok(Event::Text(t)) if in_data => {
-                let raw = String::from_utf8_lossy(t.as_ref());
-                let decoded = decode_xml_entities(&raw, &empty_entities, &mut budget, 0)?;
+                let decoded = decode_xml_entities(t.as_ref(), &empty_entities, &mut budget, 0)?;
                 data_buf.push_str(&decoded);
             }
+            Ok(Event::GeneralRef(gr)) if in_data => {
+                let token = format!("&{};", gr.as_ref());
+                let decoded = decode_xml_entities(&token, &empty_entities, &mut budget, 0)?;
+                data_buf.push_str(&decoded);
+            }
+            Ok(Event::CData(c)) if in_data => {
+                data_buf.push_str(c.as_ref());
+            }
             Ok(Event::End(e)) => match e.local_name().as_ref() {
-                b"Data" if in_data => {
+                "Data" if in_data => {
                     in_data = false;
                     if cur_rows.len() <= cur_row_idx {
                         cur_rows.resize_with(cur_row_idx + 1, Vec::new);
@@ -1556,7 +1643,9 @@ pub fn parse_spreadsheetml_workbook(xml: &str) -> AppResult<RawWorkbook> {
                             Ok(n) if n.is_finite() => GridCell::Number(n),
                             _ => GridCell::Text(data_buf.clone()),
                         },
-                        "Boolean" => GridCell::Bool(data_buf.trim() == "1" || data_buf.trim().eq_ignore_ascii_case("true")),
+                        "Boolean" => GridCell::Bool(
+                            data_buf.trim() == "1" || data_buf.trim().eq_ignore_ascii_case("true"),
+                        ),
                         "DateTime" => GridCell::Date {
                             date: format_iso_datetime(data_buf.trim()),
                             serial: None,
@@ -1574,15 +1663,15 @@ pub fn parse_spreadsheetml_workbook(xml: &str) -> AppResult<RawWorkbook> {
                     };
                     cur_rows[cur_row_idx][cur_col_idx] = cell;
                 }
-                b"Cell" if in_cell => {
+                "Cell" if in_cell => {
                     in_cell = false;
                     cur_col_idx += 1;
                 }
-                b"Row" if in_row => {
+                "Row" if in_row => {
                     in_row = false;
                     cur_row_idx += 1;
                 }
-                b"Worksheet" => {
+                "Worksheet" => {
                     if let Some(name) = cur_name.take() {
                         sheets.push(RawSheet {
                             name,

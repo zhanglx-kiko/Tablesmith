@@ -1,13 +1,13 @@
 use std::time::Instant;
 
-use duckdb::types::Value as DuckValue;
 use duckdb::Connection;
+use duckdb::types::Value as DuckValue;
 
 use crate::engine::ingest::{emit_progress, profile_columns};
 use crate::engine::pool::TempTableGuard;
 use crate::engine::schema::{
-    create_data_table_sql, create_meta_table_sql, sheet_meta_table, sheet_raw_table,
-    MAX_CELL_BYTES, MAX_COLUMNS, MAX_ROWS,
+    MAX_CELL_BYTES, MAX_COLUMNS, MAX_ROWS, create_data_table_sql, create_meta_table_sql,
+    sheet_meta_table, sheet_raw_table,
 };
 use crate::error::{AppError, AppResult};
 use crate::import::normalize::{column_letter, unique_headers};
@@ -186,7 +186,9 @@ pub fn parse_delimited_workbook(
     explicit_delim: Option<u8>,
 ) -> AppResult<RawWorkbook> {
     let (hint_delim, body, hint_notice) = extract_sep_hint(text);
-    let delim = hint_delim.or(explicit_delim).unwrap_or_else(|| guess_delimiter(body));
+    let delim = hint_delim
+        .or(explicit_delim)
+        .unwrap_or_else(|| guess_delimiter(body));
     let normalized = normalize_row_ends(body, delim);
 
     let mut notices = Vec::new();
@@ -239,10 +241,7 @@ type ParsedDelimitedRows = (Vec<Vec<String>>, Vec<(u32, u32, String)>, Option<us
 
 /// Exact RFC 4180 parser handling quoted newlines, `""` escapes, mixed line endings,
 /// ragged rows, and ERP `="00123"` formulas while tracking unclosed-quote line numbers.
-fn parse_rfc4180_rows(
-    text: &str,
-    delimiter: u8,
-) -> AppResult<ParsedDelimitedRows> {
+fn parse_rfc4180_rows(text: &str, delimiter: u8) -> AppResult<ParsedDelimitedRows> {
     let mut rows: Vec<Vec<String>> = Vec::new();
     let mut formulas: Vec<(u32, u32, String)> = Vec::new();
     let mut unclosed_quote_line: Option<usize> = None;
@@ -331,10 +330,11 @@ fn parse_rfc4180_rows(
     }
 
     // Drop trailing empty single-element line if file ended with newline
-    if let Some(last) = rows.last() {
-        if last.len() == 1 && last[0].is_empty() {
-            rows.pop();
-        }
+    if let Some(last) = rows.last()
+        && last.len() == 1
+        && last[0].is_empty()
+    {
+        rows.pop();
     }
 
     Ok((rows, formulas, unclosed_quote_line))
@@ -406,7 +406,11 @@ where
     let mut max_cols = 0usize;
     let mut rec = csv::StringRecord::new();
 
-    while sample.len() < 512 && rdr.read_record(&mut rec).map_err(|e| AppError::invalid_input(format!("CSV 解析失败：{e}")))? {
+    while sample.len() < 512
+        && rdr
+            .read_record(&mut rec)
+            .map_err(|e| AppError::invalid_input(format!("CSV 解析失败：{e}")))?
+    {
         if rec.len() > MAX_COLUMNS {
             return Err(AppError::invalid_input(format!(
                 "列数（{}）超过 {MAX_COLUMNS} 列安全上限",
@@ -444,7 +448,11 @@ where
             .count();
         let labels = row
             .iter()
-            .filter(|c| !c.trim().is_empty() && parse_numeric_cell(c).is_none() && parse_date_cell(c).is_none())
+            .filter(|c| {
+                !c.trim().is_empty()
+                    && parse_numeric_cell(c).is_none()
+                    && parse_date_cell(c).is_none()
+            })
             .count();
         if labels > 0 && (numeric as f64 / filled as f64) < 0.2 {
             header_row_idx = Some(idx);
@@ -542,7 +550,10 @@ where
             }
 
             // Stream remaining rows straight from `rdr` into DuckDB `Appender`
-            while rdr.read_record(&mut rec).map_err(|e| AppError::invalid_input(format!("CSV 解析失败：{e}")))? {
+            while rdr
+                .read_record(&mut rec)
+                .map_err(|e| AppError::invalid_input(format!("CSV 解析失败：{e}")))?
+            {
                 if total_rows.is_multiple_of(10_000) {
                     guard.check_cancelled()?;
                     emit_progress(
@@ -610,7 +621,12 @@ where
             created_tables.push(meta_tbl.clone());
             let mut appender = conn.appender(&meta_tbl)?;
             for (rid, cidx, form) in formulas_to_write {
-                appender.append_row(duckdb::params![rid, cidx, Option::<String>::None, Some(form)])?;
+                appender.append_row(duckdb::params![
+                    rid,
+                    cidx,
+                    Option::<String>::None,
+                    Some(form)
+                ])?;
             }
             appender.flush()?;
         }
