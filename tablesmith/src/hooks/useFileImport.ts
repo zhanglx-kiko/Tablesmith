@@ -1,11 +1,11 @@
 import { useCallback, useMemo, useRef } from 'react';
-import { open } from '@tauri-apps/plugin-dialog';
 import {
   appendSheetFormulas,
   cancelTask,
   importClipboardText,
   importFileToWorkspace,
   importRawWorkbook,
+  pickOpenFiles,
   readFileBytes,
   unpackAppError,
   workspaceSetActive,
@@ -16,24 +16,6 @@ import {
   parseFallbackWorkbookChunks,
 } from '../services/fallback/fallbackClient';
 import { useDataStore } from '../store/useDataStore';
-
-export const SUPPORTED_IMPORT_EXTENSIONS = [
-  'xlsx',
-  'xlsm',
-  'xlsb',
-  'xls',
-  'ods',
-  'csv',
-  'tsv',
-  'txt',
-  'json',
-  'jsonl',
-  'ndjson',
-  'yaml',
-  'yml',
-  'xml',
-  'xsd',
-];
 
 export interface FileImportControls {
   importFilePaths: (paths: string[]) => Promise<void>;
@@ -185,22 +167,19 @@ export function useFileImport(): FileImportControls {
   );
 
   const pickAndImportFiles = useCallback(async (): Promise<void> => {
-    const selected = await open({
-      multiple: true,
-      title: '选择要导入的数据文件',
-      filters: [
-        {
-          name: '支持的表格与结构化文件',
-          extensions: SUPPORTED_IMPORT_EXTENSIONS,
-        },
-      ],
-    });
-    if (!selected) return;
-    const list = Array.isArray(selected) ? selected : [selected];
-    if (list.length > 0) {
-      await importFilePaths(list);
+    try {
+      const { paths } = await pickOpenFiles('import');
+      if (paths.length > 0) {
+        await importFilePaths(paths);
+      }
+    } catch (err: unknown) {
+      pushToast({
+        type: 'error',
+        message: `选择导入文件失败：${unpackAppError(err).message}`,
+        persistent: true,
+      });
     }
-  }, [importFilePaths]);
+  }, [importFilePaths, pushToast]);
 
   const importFromClipboard = useCallback(async (): Promise<void> => {
     const taskId = createTaskId('clip');

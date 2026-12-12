@@ -4,16 +4,6 @@
   "description": "Least-privilege capability baseline for Tablesmith V1.0.0",
   "windows": ["main"],
   "permissions": [
-    "core:default",
-    "dialog:allow-open",
-    "dialog:allow-save",
-    {
-      "identifier": "fs:scope",
-      "allow": [
-        { "path": "$APPDATA/**" },
-        { "path": "$DOWNLOAD/**" },
-        { "path": "$DOCUMENT/**" }
-      ]
-    }
+    "core:default"
   ]
 }

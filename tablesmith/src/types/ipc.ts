@@ -130,6 +130,12 @@ export interface KpiMetricsResponse {
   results: KpiMetricResult[];
 }
 
+export type OpenFilePurpose = 'import' | 'recipe';
+
+export interface PickFilesResult {
+  paths: string[];
+}
+
 export interface PickDirResult {
   dirPath: string | null;
 }

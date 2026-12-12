@@ -3,7 +3,8 @@ use std::path::Path;
 use std::time::Instant;
 
 use tauri::ipc::Channel;
-use tauri::State;
+use tauri::{AppHandle, State};
+use tauri_plugin_dialog::DialogExt;
 
 use crate::commands::{AppState, FallbackImportSession};
 use crate::engine::ingest::ingest_normalized_sheets;
@@ -13,15 +14,60 @@ use crate::import::bounded_io::{
 };
 use crate::import::detector::{is_ole_magic, is_spreadsheet_ext, is_zip_magic, validate_extension};
 use crate::import::normalize::normalize_workbook;
-use crate::import::{
-    append_formulas_to_dataset, import_clipboard_into_db, import_file_into_db,
-};
+use crate::import::{append_formulas_to_dataset, import_clipboard_into_db, import_file_into_db};
 use crate::logging::{log_cmd_err, log_cmd_ok};
-use crate::security::{new_hex_id, sha256_hex};
+use crate::security::{new_hex_id, sha256_hex, strip_win_verbatim_prefix};
 use crate::types::{
     AppendFormulasResult, ClipboardImportResult, FormulaSheetPatch, ImportOutcomePayload,
-    RawWorkbook, RawWorkbookImportResult, TaskProgressPayload,
+    OpenFilePurpose, PickFilesResult, RawWorkbook, RawWorkbookImportResult, TaskProgressPayload,
 };
+
+const SUPPORTED_IMPORT_EXTENSIONS: &[&str] = &[
+    "xlsx", "xlsm", "xlsb", "xls", "ods", "csv", "tsv", "txt", "json", "jsonl", "ndjson", "yaml",
+    "yml", "xml", "xsd",
+];
+
+#[tauri::command]
+pub async fn pick_open_files(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    purpose: OpenFilePurpose,
+) -> Result<PickFilesResult, AppErrorPayload> {
+    let auth = state.authorized_paths.clone();
+    let res: AppResult<PickFilesResult> = tauri::async_runtime::spawn_blocking(move || {
+        let picked_list = match purpose {
+            OpenFilePurpose::Import => app
+                .dialog()
+                .file()
+                .set_title("选择要导入的数据文件")
+                .add_filter("支持的表格与结构化文件", SUPPORTED_IMPORT_EXTENSIONS)
+                .blocking_pick_files()
+                .unwrap_or_default(),
+            OpenFilePurpose::Recipe => app
+                .dialog()
+                .file()
+                .set_title("选择步骤配方文件")
+                .add_filter("表匠步骤配方", &["json"])
+                .blocking_pick_file()
+                .into_iter()
+                .collect(),
+        };
+
+        let mut registered = Vec::with_capacity(picked_list.len());
+        for fp in picked_list {
+            let path_buf = fp
+                .into_path()
+                .map_err(|e| AppError::permission_denied(format!("无法读取所选文件路径：{e}")))?;
+            let canon = auth.register_trusted_file(&path_buf)?;
+            registered.push(strip_win_verbatim_prefix(&canon.to_string_lossy()));
+        }
+        Ok(PickFilesResult { paths: registered })
+    })
+    .await
+    .map_err(|e| AppError::io(format!("文件选择器异常：{e}")))?;
+
+    res.map_err(|e| e.to_payload())
+}
 
 #[tauri::command]
 pub async fn import_file_to_workspace(
@@ -33,30 +79,36 @@ pub async fn import_file_to_workspace(
     let t0 = Instant::now();
     let pool = state.pool.clone();
     let tasks = state.tasks.clone();
+    let auth = state.authorized_paths.clone();
     let tid_log = task_id.clone();
 
     let res: AppResult<ImportOutcomePayload> = tauri::async_runtime::spawn_blocking(move || {
+        let canon_path = auth.verify_read_allowed(Path::new(&path))?;
         let guard = tasks.register(&task_id)?;
-        import_file_into_db(
-            &pool,
-            Path::new(&path),
-            &task_id,
-            &guard,
-            |payload| {
-                let _ = on_progress.send(payload);
-            },
-        )
+        import_file_into_db(&pool, &canon_path, &task_id, &guard, |payload| {
+            let _ = on_progress.send(payload);
+        })
     })
     .await
     .map_err(|e| AppError::io(format!("导入线程异常：{e}")))?;
 
     match res {
         Ok(outcome) => {
-            log_cmd_ok("import_file_to_workspace", &tid_log, 0, t0.elapsed().as_millis());
+            log_cmd_ok(
+                "import_file_to_workspace",
+                &tid_log,
+                0,
+                t0.elapsed().as_millis(),
+            );
             Ok(outcome)
         }
         Err(e) => {
-            log_cmd_err("import_file_to_workspace", &tid_log, e.code.as_str(), t0.elapsed().as_millis());
+            log_cmd_err(
+                "import_file_to_workspace",
+                &tid_log,
+                e.code.as_str(),
+                t0.elapsed().as_millis(),
+            );
             Err(e.to_payload())
         }
     }
@@ -77,27 +129,30 @@ pub async fn import_clipboard_text(
 
     let res: AppResult<ClipboardImportResult> = tauri::async_runtime::spawn_blocking(move || {
         let guard = tasks.register(&task_id)?;
-        import_clipboard_into_db(
-            &pool,
-            &text,
-            html.as_deref(),
-            &task_id,
-            &guard,
-            |payload| {
-                let _ = on_progress.send(payload);
-            },
-        )
+        import_clipboard_into_db(&pool, &text, html.as_deref(), &task_id, &guard, |payload| {
+            let _ = on_progress.send(payload);
+        })
     })
     .await
     .map_err(|e| AppError::io(format!("剪贴板导入异常：{e}")))?;
 
     match res {
         Ok(v) => {
-            log_cmd_ok("import_clipboard_text", &tid_log, 0, t0.elapsed().as_millis());
+            log_cmd_ok(
+                "import_clipboard_text",
+                &tid_log,
+                0,
+                t0.elapsed().as_millis(),
+            );
             Ok(v)
         }
         Err(e) => {
-            log_cmd_err("import_clipboard_text", &tid_log, e.code.as_str(), t0.elapsed().as_millis());
+            log_cmd_err(
+                "import_clipboard_text",
+                &tid_log,
+                e.code.as_str(),
+                t0.elapsed().as_millis(),
+            );
             Err(e.to_payload())
         }
     }
@@ -106,37 +161,42 @@ pub async fn import_clipboard_text(
 /// Strictly bounded binary read for fallback SheetJS Worker or `xls`/`xlsb` formula patch.
 /// Enforces spreadsheet-only whitelist, `<= 200 MB`, and full ZIP bomb preflight before returning bytes!
 #[tauri::command]
-pub async fn read_file_bytes(path: String) -> Result<tauri::ipc::Response, AppErrorPayload> {
+pub async fn read_file_bytes(
+    state: State<'_, AppState>,
+    path: String,
+) -> Result<tauri::ipc::Response, AppErrorPayload> {
+    let auth = state.authorized_paths.clone();
     let res: AppResult<Vec<u8>> = tauri::async_runtime::spawn_blocking(move || {
-        let ext = validate_extension(&path)?;
+        let canon_path = auth.verify_read_allowed(Path::new(&path))?;
+        let ext = validate_extension(&canon_path.to_string_lossy())?;
         if !is_spreadsheet_ext(&ext) {
             return Err(AppError::permission_denied(
                 "仅电子表格白名单扩展名允许通过兜底通道读取字节流",
             ));
         }
-        let p = Path::new(&path);
-        let len = validate_import_file(p)?;
+        let len = validate_import_file(&canon_path)?;
 
         let mut head = [0u8; 16];
         let head_len = {
-            let mut f = open_shared_readonly(p)?;
+            let mut f = open_shared_readonly(&canon_path)?;
             f.read(&mut head)?
         };
         if is_zip_magic(&head[..head_len]) {
-            preflight_zip_file(p)?;
+            preflight_zip_file(&canon_path)?;
         } else if is_ole_magic(&head[..head_len]) {
-            check_ole2_encryption(p, &ext)?;
+            check_ole2_encryption(&canon_path, &ext)?;
         }
 
         let mut buf = Vec::with_capacity(len as usize);
-        let mut f = open_shared_readonly(p)?;
+        let mut f = open_shared_readonly(&canon_path)?;
         f.read_to_end(&mut buf)?;
         Ok(buf)
     })
     .await
     .map_err(|e| AppError::io(format!("读取字节流线程异常：{e}")))?;
 
-    res.map(tauri::ipc::Response::new).map_err(|e| e.to_payload())
+    res.map(tauri::ipc::Response::new)
+        .map_err(|e| e.to_payload())
 }
 
 #[tauri::command]
@@ -164,17 +224,19 @@ pub async fn import_raw_workbook(
             let mut map = sessions
                 .lock()
                 .map_err(|_| AppError::db("兜底导入会话锁异常"))?;
-            let entry = map.entry(sid.clone()).or_insert_with(|| FallbackImportSession {
-                file_name: file_name.clone(),
-                file_type: file_type.clone(),
-                workbook: RawWorkbook {
-                    sheets: Vec::new(),
-                    notices: Vec::new(),
-                    date1904: workbook.date1904,
-                    formulas_pending: workbook.formulas_pending,
-                    recalc_on_open: workbook.recalc_on_open,
-                },
-            });
+            let entry = map
+                .entry(sid.clone())
+                .or_insert_with(|| FallbackImportSession {
+                    file_name: file_name.clone(),
+                    file_type: file_type.clone(),
+                    workbook: RawWorkbook {
+                        sheets: Vec::new(),
+                        notices: Vec::new(),
+                        date1904: workbook.date1904,
+                        formulas_pending: workbook.formulas_pending,
+                        recalc_on_open: workbook.recalc_on_open,
+                    },
+                });
             for incoming_sheet in workbook.sheets {
                 if let Some(existing) = entry
                     .workbook
@@ -190,11 +252,7 @@ pub async fn import_raw_workbook(
                 }
             }
             entry.workbook.notices.extend(workbook.notices);
-            if last {
-                map.remove(&sid)
-            } else {
-                None
-            }
+            if last { map.remove(&sid) } else { None }
         };
 
         let Some(final_session) = completed_wb else {
@@ -243,12 +301,8 @@ pub async fn append_sheet_formulas(
     let res: AppResult<AppendFormulasResult> = tauri::async_runtime::spawn_blocking(move || {
         let conn = pool.write_lock()?;
         let coord_maps = pool.take_pending_formula_maps(&dataset_id);
-        let updated_count = append_formulas_to_dataset(
-            &conn,
-            &dataset_id,
-            &patches,
-            coord_maps.as_deref(),
-        )?;
+        let updated_count =
+            append_formulas_to_dataset(&conn, &dataset_id, &patches, coord_maps.as_deref())?;
         Ok(AppendFormulasResult { updated_count })
     })
     .await

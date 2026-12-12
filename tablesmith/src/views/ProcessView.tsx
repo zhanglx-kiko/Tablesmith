@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import {
   BarChart3,
   Calculator,
@@ -31,6 +30,7 @@ import {
   getSheetSteps,
   joinOrUnionSheets,
   pickExportDir,
+  pickOpenFiles,
   pivotDrillDetail,
   previewExpression,
   queryColumnDistinctValues,
@@ -550,12 +550,9 @@ const ProcessView: React.FC = () => {
   const handleLoadRecipeFile = async (): Promise<void> => {
     if (!activeSheet) return;
     try {
-      const selected = await openDialog({
-        multiple: false,
-        title: '选择步骤配方文件',
-        filters: [{ name: '表匠步骤配方', extensions: ['json'] }],
-      });
-      if (!selected || Array.isArray(selected)) return;
+      const { paths } = await pickOpenFiles('recipe');
+      const selected = paths[0];
+      if (!selected) return;
       const recipe = await readRecipeFile(selected);
       await handleReplaySteps(recipe.steps);
     } catch (err: unknown) {

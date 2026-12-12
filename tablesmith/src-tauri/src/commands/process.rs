@@ -1,14 +1,12 @@
 use std::path::Path;
 use std::time::Instant;
 
-use tauri::ipc::Channel;
 use tauri::State;
+use tauri::ipc::Channel;
 
 use crate::commands::AppState;
 use crate::engine::ingest::emit_progress;
-use crate::engine::schema::{
-    resolve_sheet, resolve_step_snapshot, validate_physical_table_name,
-};
+use crate::engine::schema::{resolve_sheet, resolve_step_snapshot, validate_physical_table_name};
 use crate::error::{AppError, AppErrorPayload, AppResult};
 use crate::logging::{log_cmd_err, log_cmd_ok};
 use crate::ops::expr_ast::preview_expression_rows;
@@ -114,7 +112,12 @@ pub async fn apply_step(
             Ok(st)
         }
         Err(e) => {
-            log_cmd_err("apply_step", &tid_log, e.code.as_str(), t0.elapsed().as_millis());
+            log_cmd_err(
+                "apply_step",
+                &tid_log,
+                e.code.as_str(),
+                t0.elapsed().as_millis(),
+            );
             Err(e.to_payload())
         }
     }
@@ -169,11 +172,17 @@ pub async fn commit_steps_to_sheet(
 }
 
 #[tauri::command]
-pub async fn read_recipe_file(path: String) -> Result<Recipe, AppErrorPayload> {
-    let res: AppResult<Recipe> =
-        tauri::async_runtime::spawn_blocking(move || read_and_validate_recipe_file(Path::new(&path)))
-            .await
-            .map_err(|e| AppError::io(format!("读取步骤文件异常：{e}")))?;
+pub async fn read_recipe_file(
+    state: State<'_, AppState>,
+    path: String,
+) -> Result<Recipe, AppErrorPayload> {
+    let auth = state.authorized_paths.clone();
+    let res: AppResult<Recipe> = tauri::async_runtime::spawn_blocking(move || {
+        let canon_path = auth.verify_read_allowed(Path::new(&path))?;
+        read_and_validate_recipe_file(&canon_path)
+    })
+    .await
+    .map_err(|e| AppError::io(format!("读取步骤文件异常：{e}")))?;
 
     res.map_err(|e| e.to_payload())
 }
@@ -225,7 +234,12 @@ pub async fn replay_recipe(
             Ok(st)
         }
         Err(e) => {
-            log_cmd_err("replay_recipe", &tid_log, e.code.as_str(), t0.elapsed().as_millis());
+            log_cmd_err(
+                "replay_recipe",
+                &tid_log,
+                e.code.as_str(),
+                t0.elapsed().as_millis(),
+            );
             Err(e.to_payload())
         }
     }
@@ -303,7 +317,12 @@ pub async fn pivot_drill_detail(
             Ok(v)
         }
         Err(e) => {
-            log_cmd_err("pivot_drill_detail", &tid_log, e.code.as_str(), t0.elapsed().as_millis());
+            log_cmd_err(
+                "pivot_drill_detail",
+                &tid_log,
+                e.code.as_str(),
+                t0.elapsed().as_millis(),
+            );
             Err(e.to_payload())
         }
     }
@@ -317,16 +336,18 @@ pub async fn save_result_as_sheet(
     sheet_name: String,
 ) -> Result<SaveResultAsSheetResponse, AppErrorPayload> {
     let pool = state.pool.clone();
-    let res: AppResult<SaveResultAsSheetResponse> = tauri::async_runtime::spawn_blocking(move || {
-        if !is_valid_hex_id(&target_dataset_id) {
-            return Err(AppError::invalid_input("无效的目标数据源 ID"));
-        }
-        let conn = pool.write_lock()?;
-        let new_sheet_meta = save_source_as_sheet(&conn, &source, &target_dataset_id, &sheet_name)?;
-        Ok(SaveResultAsSheetResponse { new_sheet_meta })
-    })
-    .await
-    .map_err(|e| AppError::db(format!("另存为工作表异常：{e}")))?;
+    let res: AppResult<SaveResultAsSheetResponse> =
+        tauri::async_runtime::spawn_blocking(move || {
+            if !is_valid_hex_id(&target_dataset_id) {
+                return Err(AppError::invalid_input("无效的目标数据源 ID"));
+            }
+            let conn = pool.write_lock()?;
+            let new_sheet_meta =
+                save_source_as_sheet(&conn, &source, &target_dataset_id, &sheet_name)?;
+            Ok(SaveResultAsSheetResponse { new_sheet_meta })
+        })
+        .await
+        .map_err(|e| AppError::db(format!("另存为工作表异常：{e}")))?;
 
     res.map_err(|e| e.to_payload())
 }
@@ -353,11 +374,10 @@ pub async fn close_temp_sheet(
             if validate_physical_table_name(&pt).is_ok() {
                 let _ = conn.execute(&format!("DROP TABLE IF EXISTS {pt}"), []);
             }
-            if let Some(m) = pm {
-                if validate_physical_table_name(&m).is_ok() {
+            if let Some(m) = pm
+                && validate_physical_table_name(&m).is_ok() {
                     let _ = conn.execute(&format!("DROP TABLE IF EXISTS {m}"), []);
                 }
-            }
             conn.execute(
                 "DELETE FROM temp_views WHERE temp_sheet_id = ?",
                 [&temp_sheet_id],

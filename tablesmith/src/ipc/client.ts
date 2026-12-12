@@ -27,7 +27,9 @@ import type {
   ImportOutcomePayload,
   JoinConfig,
   KpiMetricsResponse,
+  OpenFilePurpose,
   PickDirResult,
+  PickFilesResult,
   PivotConfig,
   PivotDrillResult,
   PreviewExpressionResult,
@@ -132,7 +134,11 @@ export function workspaceVacuum(): Promise<WorkspaceBytesResult> {
   return call<WorkspaceBytesResult>('workspace_vacuum');
 }
 
-// ==================== 2. Multi-Source Fidelity Import (5-9) ====================
+// ==================== 2. Multi-Source Fidelity Import (5-10) ====================
+
+export function pickOpenFiles(purpose: OpenFilePurpose): Promise<PickFilesResult> {
+  return call<PickFilesResult>('pick_open_files', { purpose });
+}
 
 export function importFileToWorkspace(
   path: string,
