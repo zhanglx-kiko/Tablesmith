@@ -31,9 +31,12 @@ fn resolve_bundled_font_dir() -> Option<PathBuf> {
     {
         return Some(d.clone());
     }
-    let dev_fonts = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/fonts");
-    if dev_fonts.is_dir() {
-        return Some(dev_fonts);
+    #[cfg(debug_assertions)]
+    {
+        let dev_fonts = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/fonts");
+        if dev_fonts.is_dir() {
+            return Some(dev_fonts);
+        }
     }
     None
 }

@@ -646,26 +646,30 @@ const ReportView: React.FC = () => {
               />
               <span>页脚显示「第 X 页 / 共 Y 页」</span>
             </label>
-            <div className="grid grid-cols-2 gap-2 pt-1">
-              <label className="space-y-1 block">
-                <span className="text-slate-600 dark:text-slate-300 font-medium">标题字体</span>
+            <div className="space-y-1.5 pt-1">
+              <label className="flex items-center justify-between gap-2.5">
+                <span className="shrink-0 text-slate-600 dark:text-slate-300 font-medium">
+                  标题字体
+                </span>
                 <select
                   aria-label="标题字体"
                   value={headingFont}
                   onChange={(e) => setHeadingFont(e.target.value as ReportFontFamily)}
-                  className="w-full px-2 py-1.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#111827]"
+                  className="flex-1 min-w-0 px-2 py-1.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#111827]"
                 >
                   <option value="sans">黑体（思源黑体 + Inter）</option>
                   <option value="serif">宋体（思源宋体 + Source Serif 4）</option>
                 </select>
               </label>
-              <label className="space-y-1 block">
-                <span className="text-slate-600 dark:text-slate-300 font-medium">正文字体</span>
+              <label className="flex items-center justify-between gap-2.5">
+                <span className="shrink-0 text-slate-600 dark:text-slate-300 font-medium">
+                  正文字体
+                </span>
                 <select
                   aria-label="正文字体"
                   value={bodyFont}
                   onChange={(e) => setBodyFont(e.target.value as ReportFontFamily)}
-                  className="w-full px-2 py-1.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#111827]"
+                  className="flex-1 min-w-0 px-2 py-1.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#111827]"
                 >
                   <option value="sans">黑体（思源黑体 + Inter）</option>
                   <option value="serif">宋体（思源宋体 + Source Serif 4）</option>

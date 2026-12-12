@@ -161,6 +161,9 @@ fn unwrap_imported_sheet_id(outcome: ImportOutcomePayload, expected_rows: u64) -
 #[test]
 #[ignore]
 fn perf_sla_million_row_all_metrics() {
+    crate::export::pdf_typst::register_bundled_font_dir(
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/fonts"),
+    );
     let tmp = std::env::temp_dir().join(format!("ts_perf_sla_{}", new_hex_id()));
     fs::create_dir_all(&tmp).expect("mkdir tmp");
     let export_dir = tmp.join("exports");

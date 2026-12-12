@@ -1201,7 +1201,7 @@ sequenceDiagram
 2. **沙箱化 `TypstWorld` 与打包静态字体多页矢量 PDF 编译器（`pdf_typst.rs`）**：
    - **虚拟文档内存沙箱与打包静态字体隔离加载（`SandboxedReportWorld`）**：
      - `library()`：标准排版库实例（`OnceLock` 全局单次构建）；
-     - `book()` & `font()`：进程首次编译 PDF 时通过 `OnceLock<FontStore>` **仅扫描并加载应用安装包内置 `resources/fonts/` 目录（开发环境回退 `CARGO_MANIFEST_DIR/resources/fonts`）下的 9 个官方静态 `SIL OFL-1.1` 字体文件**（`typst_kit::fonts::scan`），彻底禁用 `typst_kit::fonts::system()` 操作系统字体扫描、启发式系统字体路径猜测以及 `typst-kit` 的 `embed-fonts` 内置西文字体，确保同一份 `ReportDocumentSpec` 在任何机器上产出的 PDF 字形与分页位置 100% 一致；
+     - `book()` & `font()`：进程首次编译 PDF 时通过 `OnceLock<FontStore>` **仅扫描并加载应用安装包内置 `resources/fonts/` 目录（仅在 `#[cfg(debug_assertions)]` 调试构建中保留 `CARGO_MANIFEST_DIR/resources/fonts` 源码目录兜底，Release 生产构建彻底剔除源码路径兜底）下的 9 个官方静态 `SIL OFL-1.1` 字体文件**（`typst_kit::fonts::scan`），彻底禁用 `typst_kit::fonts::system()` 操作系统字体扫描、启发式系统字体路径猜测以及 `typst-kit` 的 `embed-fonts` 内置西文字体，确保同一份 `ReportDocumentSpec` 在任何机器上产出的 PDF 字形与分页位置 100% 一致；
      - `source(FileId)` 与 `file(FileId)`：**仅映射纯内存中的根虚拟文档 `/main.typ` 以及内存哈希表中已通过 XML 良构与安全净化的虚拟图表文件 `/charts/<block_id>.svg`（移除外部 `xlink:href` / `<script>` / `<foreignObject>` 标签）**；模板编译期间任何其他路径访问一律直接返回 `FileError::AccessDenied`，物理阻断 Typst 标记指令读取任意用户磁盘文件；
    - **标题/正文字体回退链、跨页长表与防孤行模板生成规范**：
      - 依据 `ReportDocumentSpec` 的 `headingFont` 与 `bodyFont` 枚举（`'sans'` | `'serif'`，默认均为 `'sans'`）生成西文优先、中文紧随的确定性字体链：`sans → ("Inter", "Noto Sans SC")`、`serif → ("Source Serif 4", "Noto Serif SC")`，代码与等宽数字场景统一生成 `("JetBrains Mono", <当前西文>, <当前中文>)`，并显式设置 `#set text(..., fallback: false)` 锁定仅使用内置字体；
@@ -1519,7 +1519,7 @@ flowchart LR
 4. **第四层：真实桌面二进制 WebView2 CDP 端到端测试（`npm run verify:e2e`）**
    - 先编译真实桌面产物 `npx tauri build --no-bundle`，再由 `tools/run-all-e2e.cjs` 顺序调用 `tools/lib/desktop-app.cjs`（从本地 `tablesmith/node_modules/puppeteer` 加载驱动，同时注入隔离的 `TABLESMITH_APP_DATA_DIR` 与受控 `TABLESMITH_E2E_GRANT_DIR`）串行跑通全部 10 个 `tools/verify-*-e2e.cjs` 套件，并在 `target/venv` 中用 `pypdf 7.3.1` / `pdfplumber 0.11.11` 校验生成的矢量 PDF 内嵌静态字体、中文与 GB18030 生僻字提取及跨页重复表头，结束后按精确 PID 回收进程树。
 5. **第五层：5 大 P0 场景明暗双模式像素级视觉回归门禁（`npm run verify:ui`，对应 `tools/verify-ui.cjs`）**
-   - 自动驱动真实桌面应用在固定 `1440 × 900` 视口下逐项校验 DOM 计算样式对比度（零白块、正文对比度 `≥ 4.5:1`、窄容器零单字折行、JS Heap `< 250 MB`）并输出明暗双模式共 **10 张基准截图**至仓库根目录 `screenshots/`：
+   - 自动驱动真实桌面应用在默认 `1280 × 800` 桌面窗口尺寸下逐项校验 DOM 计算样式对比度（零白块、正文对比度 `≥ 4.5:1`、窄容器零单字折行、报告字体下拉框零文字截断、JS Heap `< 250 MB`）并输出明暗双模式共 **10 张基准截图**至仓库根目录 `screenshots/`：
      1. `01_datasource_grid_dark.png` / `01_datasource_grid_light.png`：数据源虚拟表格（AG Grid 37 Theming API）、清晰格网线、公式角标与底部状态栏；
      2. `02_convert_view_dark.png` / `02_convert_view_light.png`：多格式无损互转、SQL DDL 配置与受信任导出目录栏；
      3. `03_chart_view_dark.png` / `03_chart_view_light.png`：ECharts 6.1 双轴组合图、8 套色板与 3px 高反差光晕数值标签；

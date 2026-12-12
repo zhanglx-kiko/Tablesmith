@@ -15,9 +15,9 @@
     "preview": "vite preview",
     "test": "vitest run --maxWorkers=50% --testTimeout=30000",
     "tauri": "tauri",
-    "verify:ui": "node ../tools/verify-ui.cjs",
-    "verify:e2e": "node ../tools/run-all-e2e.cjs",
-    "perf": "cargo test --manifest-path src-tauri/Cargo.toml --release --lib perf_sla_tests -- --ignored --nocapture --test-threads=1"
+    "verify:ui": "npm run preflight && node ../tools/verify-ui.cjs",
+    "verify:e2e": "npm run preflight && node ../tools/run-all-e2e.cjs",
+    "perf": "npm run preflight && cargo test --manifest-path src-tauri/Cargo.toml --release --lib perf_sla_tests -- --ignored --nocapture --test-threads=1"
   },
   "dependencies": {
     "@ag-grid-community/locale": "37.0.0",

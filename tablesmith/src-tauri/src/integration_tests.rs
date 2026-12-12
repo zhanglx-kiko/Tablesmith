@@ -820,6 +820,9 @@ fn pivot_drill_and_compare_join_union_and_chart_kpi() {
 
 #[test]
 fn sandboxed_typst_pdf_compiles_multipage_cjk_and_blocks_disk_reads() {
+    crate::export::pdf_typst::register_bundled_font_dir(
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/fonts"),
+    );
     // 1. Direct World disk-read refusal check
     let world = SandboxedReportWorld::new("Hello".into(), HashMap::new());
     let passwd_id = RootedPath::new(
@@ -1575,6 +1578,9 @@ fn report_font_selection_serialization_and_rare_gb18030_pdf_compile() {
     );
 
     // 4. Multi-page PDF compilation across Sans, Serif, and Mixed font pairs with GB18030 rare CJK name characters
+    crate::export::pdf_typst::register_bundled_font_dir(
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/fonts"),
+    );
     let rare_names = [
         "朱镕", "陶喆", "王淼", "荀彧", "张翊", "李赟", "赵祺", "刘䶮", "陈堃", "周煊", "林昳",
         "吴龘", "郑㑇", "黄𤧛", "孙𨱇", "马𫘝",

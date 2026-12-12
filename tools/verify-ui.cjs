@@ -185,12 +185,39 @@ async function checkNoNarrowWrap(page, label) {
     await setTheme(page, 'dark');
     await sleep(500);
     const hasPaper = (await page.$('#report-paper')) !== null;
-    const hasHeadingFontSelect = (await page.$('select[aria-label="标题字体"]')) !== null;
-    const hasBodyFontSelect = (await page.$('select[aria-label="正文字体"]')) !== null;
+    const fontSelectFits = await page.evaluate(() => {
+      const labels = ['标题字体', '正文字体'];
+      const canvas = document.createElement('canvas');
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return { ok: false, detail: 'no 2d canvas context' };
+      const details = [];
+      for (const label of labels) {
+        const sel = document.querySelector(`select[aria-label="${label}"]`);
+        if (!sel) return { ok: false, detail: `missing select ${label}` };
+        const cs = getComputedStyle(sel);
+        ctx.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+        const rect = sel.getBoundingClientRect();
+        let maxTextW = 0;
+        for (const opt of Array.from(sel.options)) {
+          const w = ctx.measureText(opt.text).width;
+          if (w > maxTextW) maxTextW = w;
+        }
+        // Require >= 34px room beyond longest option text for horizontal padding + native chevron
+        if (rect.width < maxTextW + 34) {
+          return {
+            ok: false,
+            detail: `${label} width=${rect.width.toFixed(1)}px < needed=${(maxTextW + 34).toFixed(1)}px`,
+          };
+        }
+        details.push(`${label}:${rect.width.toFixed(0)}px>=${(maxTextW + 34).toFixed(0)}px`);
+      }
+      return { ok: true, detail: details.join(', ') };
+    });
     check('05_report_view_dark: A4 report paper rendered', hasPaper);
     check(
-      '05_report_view_dark: heading and body font selectors present',
-      hasHeadingFontSelect && hasBodyFontSelect,
+      '05_report_view_dark: heading and body font selectors present without truncation',
+      fontSelectFits.ok,
+      fontSelectFits.detail,
     );
     await checkDarkNoWhiteBlocks(page, '05_report_view_dark', true);
     await shot(page, '05_report_view_dark.png');
