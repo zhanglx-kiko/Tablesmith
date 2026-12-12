@@ -4,8 +4,8 @@
 | :--- | :--- |
 | 产品名称 | 表匠（界面品牌标识统一为 `Tablesmith`，中文文档称「表匠（Tablesmith）」） |
 | 软件版本 | `V1.0.0`（首发正式版全量产品基线，Single Source of Truth） |
-| 产品形态 | 纯本地离线跨平台桌面应用（Windows 10/11 x64、macOS 10.15+ Universal；仅桌面端，不提供 Web 版） |
-| 许可证合规基线 | 全栈第三方代码依赖限定 MIT / Apache-2.0 / BSD / ISC / Unlicense（双许可 `OR` 依赖满足任一白名单协议即合规）；内置字体采用 SIL OFL-1.1 |
+| 产品形态 | 纯本地离线跨平台桌面应用（Windows 10 1809+ / 11 x64、macOS 13.3+ Apple Silicon `aarch64`；仅桌面端，不提供 Web 版） |
+| 许可证合规基线 | 全栈第三方代码依赖限定 `MIT`、`Apache-2.0`、`Apache-2.0 WITH LLVM-exception`、`BSD-2-Clause`、`BSD-3-Clause`、`ISC`、`Unlicense`、`Zlib`、`Unicode-3.0`、`Unicode-DFS-2016`、`BSL-1.0`、`CC0-1.0`、`0BSD`、`CDLA-Permissive-2.0`、`MPL-2.0`（双许可 `OR` 依赖满足任一白名单协议即合规；`MPL-2.0` 仅允许原样依赖上游发布包，禁止修改其源码文件）；内置静态字体采用 `SIL OFL-1.1` |
 | 目标读者 | 产品负责人、前端与 Rust 研发工程师、测试与自动化工程师、安全审计人员、AI 研发代理 |
 | 配套工程文档 | 系统架构、版本锁定清单、存储模型、IPC 契约与详细设计见 [`SDD.md`](SDD.md)；运行说明见 [`../README.md`](../README.md) |
 
@@ -60,7 +60,7 @@
 | **明细下钻（Pivot Drill-Down）** | 双击透视表任一数值格（含主体格、行总计、列总计、右下总计）查看参与该格聚合的全部源明细行，行集合与桌面 Excel「显示详细信息（Show Details）」逐行一致。 | 穿透查询 |
 | **基准表与对比表（Baseline & Target Sheet）** | 跨表差异对比操作中的左右两张输入工作表：当前激活表默认为「基准表（左表）」，所选对照表为「对比表（右表）」，输出两表间新增、删除、修改及重复键记录。 | 旧版表 / 新版表 |
 | **临时结果视图（Temp View）** | 明细下钻、跨表对比、横向 JOIN 或纵向 Union 生成的只读物理结果表，具备完整列画像与虚拟分页能力，可一键另存为正式工作表，关闭抽屉或视图时立即销毁回收。 | 内存缓存表 |
-| **报表文档规格（Report Spec）** | 报告生成视图编排的结构化多页文档描述模型（页面方向、页眉页码与 6 类有序内容模块），由本地嵌入式矢量排版引擎编译为原生多页矢量 PDF。 | 网页打印快照 |
+| **报表文档规格（Report Spec）** | 报告生成视图编排的结构化多页文档描述模型（页面方向、页眉文案、页码开关、标题字体与正文字体枚举及 6 类有序内容模块），由本地嵌入式矢量排版引擎仅加载安装包内置静态字体编译为与机器无关的原生多页矢量 PDF。 | 网页打印快照 |
 
 ---
 
@@ -83,12 +83,12 @@
 
 产品全量交付统一工作区底座与五大核心业务模块：
 
-- **全局底座（FR-00）**：macOS HIG 桌面壳层、5 大功能视图无缝联动、本地 DuckDB 工作区持久化与秒级恢复、实时进度反馈与任务取消、全站键盘快捷键、浅色/深色/跟随系统三态无缝外观。
+- **全局底座（FR-00）**：macOS HIG 桌面壳层、单实例窗口聚焦保护、5 大功能视图无缝联动、本地 DuckDB 工作区持久化与秒级恢复、实时进度反馈与任务取消、全站键盘快捷键、浅色/深色/跟随系统三态无缝外观。
 - **模块 1 — 多源导入、百万行表格浏览与体检纠错（FR-01 ~ FR-04）**：15 种文件格式 + 剪贴板保真导入、安全门禁拦截、百万行块级虚拟滚动、Excel 格式/原始值切换与公式查看、`Ctrl/Cmd+F` 搜索高亮、跨块矩形框选 `Ctrl/Cmd+C` TSV 复制与状态栏实时汇总、列冻结、11 类只读数据体检、7 类体检一键转清洗步骤、受控单元格纠错覆写与变更审计栈。
 - **模块 2 — 高级数据加工、表达式、多值透视与跨表对账关联（FR-05 ~ FR-08）**：9 类清洗与列管理算子、5 类 PII 合规脱敏、10 操作符复合条件筛选、27 内置函数白名单 AST 表达式计算列、四象限多值数据透视表与无截断切片器、双击源行明细下钻、步骤链（Recipe）持久化与静态预检原子重放、跨表差异对比（Compare）、4 类标准 JOIN（含 VLOOKUP 首条匹配与关系全展开双模式）与多表 Union。
 - **模块 3 — 多格式无损互转与防覆盖安全导出（FR-09）**：XLSX / CSV / JSON / XML / YAML 五大格式双向无损互转、全源单向导出 SQL（支持 `CREATE TABLE` DDL + `INSERT INTO`）、单工作表与多工作表打包 `.xlsx`、原始值/Excel 显示文字导出切换、受信任目录白名单与同名递增防覆盖落盘。
 - **模块 4 — 工业级交互图表可视化（FR-10.1）**：折线、柱状（并排/堆叠/百分比堆叠）、面积、饼/环、散点、双轴组合图共 6 大图型，超 2,000 行自动分组聚合或等距采样，缺失值断点保真，8 套专业色板与亮度微调，WCAG AA 3px 高反差描边数值标签，DataZoom 缩放联动，导出 2x PNG 与无损矢量 SVG。
-- **模块 5 — 模块化多页矢量 PDF 报表引擎（FR-10.2）**：可视化增删拖拽编排 6 类报表模块（报头、KPI 指标行、矢量图表、跨页自动重复表头的摘要长表、受限安全 Markdown 结论、手动分页符），实时 A4 纵/横向分页预览，本地嵌入式 Typst 内核编译输出文字可选中可搜索、图表无损矢量的多页 PDF，支持系统原生打印。
+- **模块 5 — 模块化多页矢量 PDF 报表引擎（FR-10.2）**：可视化增删排序编排 6 类报表模块（报头、KPI 指标行、矢量图表、跨页自动重复表头的摘要长表、受限安全 Markdown 结论、手动分页符），标题字体与正文字体独立切换（黑体 / 宋体），实时 A4 纵/横向分页预览，本地嵌入式 Typst 内核仅使用安装包内置静态开源中英文字体编译输出文字可选中可搜索、图表无损矢量、与机器无关的多页 PDF，支持系统原生打印。
 
 ### 3.4 V1.0.0 明确排除范围（Out of Scope）
 
@@ -104,8 +104,8 @@
 
 ### 3.5 运行环境与核心技术组件锁定摘要
 
-- **支持操作系统**：Windows 10（1809+）/ Windows 11（64 位 `x86_64`，基于系统 WebView2 Evergreen Runtime；安装包内置标准轻量引导器，在缺失 WebView2 的旧版系统安装期提示引导，离线内网环境需预装 WebView2 Runtime）；macOS 10.15 Catalina 及以上（Universal 通用二进制，原生支持 Apple Silicon `aarch64` 与 Intel `x86_64`）。
-- **核心技术底座锁定**：桌面壳层 `Tauri 2.12.5`（Rust `1.92.0` 工具链基线）+ 本地嵌入式列式引擎 `DuckDB 1.2`（`duckdb 1.20001.0` 静态内嵌）+ 本地嵌入式矢量排版引擎 `Typst 0.15.1` + 前端 `React 19.3.1` + `TypeScript 5.9.3`（Strict）+ `Zustand 5.0.16` + `AG Grid 33.3.2 Community` + `Apache ECharts 5.6.0` + `Tailwind CSS 3.4.19`。全量组件精确版本号、特性开关与许可证清单由 [`SDD.md §1.4`](SDD.md) 统一锁定。
+- **支持操作系统**：Windows 10（1809+）/ Windows 11（64 位 `x86_64`，基于系统 WebView2 Evergreen Runtime；NSIS/MSI 安装包内置标准轻量引导器，在缺失 WebView2 的旧版系统安装期提示引导，离线内网环境需预装 WebView2 Runtime）；macOS 13.3 Ventura 及以上（仅支持 Apple Silicon `aarch64-apple-darwin`，搭载 Safari 16.4+ `WKWebView`）。
+- **核心技术底座锁定**：桌面壳层 `Tauri 2.13.0`（Rust `1.100.1` 工具链基线，Edition `2024`）+ 本地嵌入式列式引擎 `DuckDB 2.0.1 LTS`（`duckdb 1.20001.0` 静态内嵌）+ 本地嵌入式矢量排版引擎 `Typst 0.15.1` + 前端 `React 19.3.1` + `TypeScript 7.0.2`（Strict）+ `Vite 8.4.2` + `Zustand 5.1.0` + `AG Grid 37.0.0 Community`（Theming API）+ `Apache ECharts 6.1.0` + `Tailwind CSS 4.3.5`（构建环境锁定 `Node.js 26.15.0 LTS`）。全量组件精确版本号、特性开关与许可证清单由 [`SDD.md §1.4`](SDD.md) 统一锁定。
 
 ---
 
@@ -123,15 +123,16 @@
    - 成功与常规提示右上角浮出，`4 秒` 自动消散且支持手动关闭；导出成功通知附带「在文件夹中显示」快捷按钮；
    - 导入失败、安全拦截、缺列阻断等错误通知**不自动消失**，直至用户阅读并手动关闭，确保批量操作中零遗漏异常信息。
 
-### 4.2 工作区会话连续性与磁盘空间治理
+### 4.2 工作区会话连续性、单实例保护与磁盘空间治理
 
-1. **自动持久化与秒级恢复**：凡用户未主动点击关闭（`×`）的数据源、当前激活的数据源与工作表索引、受控编辑覆写记录、数据处理视图中尚未覆盖提交的步骤链，以及外观主题、表格缩放比例、值显示模式偏好，在应用关闭重启后自动完整恢复，首屏立即可交互且无需重新导入源文件。
-2. **多数据源切换与关闭**：
+1. **单实例主窗口保护**：同一系统用户会话仅运行一个表匠进程；二次启动应用时自动还原并聚焦既有主窗口，新启动进程随即退出，避免多进程并发访问同一本地工作区库文件。
+2. **自动持久化与秒级恢复**：凡用户未主动点击关闭（`×`）的数据源、当前激活的数据源与工作表索引、受控编辑覆写记录、数据处理视图中尚未覆盖提交的步骤链，以及外观主题、表格缩放比例、值显示模式偏好，在应用关闭重启后自动完整恢复，首屏立即可交互且无需重新导入源文件。
+3. **多数据源切换与关闭**：
    - 切换数据源或工作表时，五个功能视图同步切换绑定目标，并自动重置原表专属的临时列头筛选草稿、搜索高亮定位框与单元格框选区；
    - 关闭非当前激活数据源时，保持当前激活数据源、工作表与滚动位置不发生跳动；关闭当前激活数据源时，平滑切换至相邻已打开数据源（无剩余数据源则回到空状态）；
    - 关闭数据源时立即在后台事务销毁该数据源所属全部物理表、伴生表、覆写日志、步骤快照与临时视图，回收本地磁盘空间。
-3. **工作区容量监测与手动清理**：侧边栏底部或设置弹层展示本地工作区当前占用空间；当工作区数据库总体积超过 `2 GB` 时，界面展示非阻塞温和提醒并提供「立即整理回收空间」按钮（一键清理已释放页面与临时溢写文件）。
-4. **最近打开历史**：记录最近成功导入的 `25` 条文件元信息（文件名、文件格式、工作表数、总行数、导入时间），支持一键清空全部历史记录（清空前须弹出二次确认框）。
+4. **工作区容量监测与手动清理**：侧边栏底部或设置弹层展示本地工作区当前占用空间；当工作区数据库总体积超过 `2 GB` 时，界面展示非阻塞温和提醒并提供「立即整理回收空间」按钮（一键清理已释放页面与临时溢写文件）。
+5. **最近打开历史**：仅记录最近成功导入的 `25` 条文件脱敏元信息（文件名、文件格式、工作表数、总行数、导入时间，不落盘原始文件路径，不提供按历史路径跳过对话框静默重读磁盘源文件的入口；若需重新导入某历史源文件，须通过原生文件选择框或窗口拖放重新完成本轮会话授权），支持一键清空全部历史记录（清空前须弹出二次确认框）。
 
 ### 4.3 长耗时任务进度反馈与随时取消
 
@@ -142,11 +143,11 @@
 
 | 快捷键（Windows / macOS） | 触发条件与焦点仲裁优先级 | 执行行为 |
 | :--- | :--- | :--- |
-| `Ctrl+O` / `Cmd+O` | 全局任意视图（无阻塞二次确认框打开时） | 唤起系统原生多选文件导入对话框 |
-| `Ctrl+F` / `Cmd+F` | 处于包含数据表格的视图且焦点不在模态弹窗内 | 展开并聚焦右上角表内浮动搜索条 |
-| `Ctrl+C` / `Cmd+C` | **优先级 1**：焦点在 `<input>`/`<textarea>` 或用户存在原生浏览器文本选区（如选中公式栏文本）时，执行系统默认文本复制；**优先级 2**：焦点在数据表格且存在单元格/矩形选区时，执行表格选区 TSV 复制 | 按当前值模式将选中单元格区域复制至系统剪贴板 |
+| `Ctrl+O` / `Cmd+O` | 全局任意视图（无阻塞模态弹窗打开时） | 唤起系统原生多选文件导入对话框 |
+| `Ctrl+F` / `Cmd+F` | 处于包含数据表格的视图且无阻塞模态弹窗打开时 | 展开并聚焦右上角表内浮动搜索条 |
+| `Ctrl+C` / `Cmd+C` | **优先级 1**：焦点在 `<input>`/`<textarea>`/`<select>` 或用户存在原生浏览器文本选区（如选中公式栏文本）时，执行系统默认文本复制；**优先级 2**：焦点在数据表格且存在单元格/矩形选区时，执行表格选区 TSV 复制 | 按当前值模式将选中单元格区域复制至系统剪贴板 |
 | `Ctrl+Z` / `Cmd+Z` | **优先级 1**：焦点在文本输入框内，执行输入框原生撤销；**优先级 2**：处于数据源视图且已开启「纠错编辑」模式，撤销最近一步受控单元格修改；**优先级 3**：处于数据处理视图，撤销步骤链最后一步算子 | 严格按当前上下文隔离撤销，绝不跨视图误撤销 |
-| `Ctrl+Y` / `Cmd+Shift+Z` | 焦点不在文本输入框且处于数据源视图「纠错编辑」模式 | 重做最近一步已撤销的受控单元格修改 |
+| `Ctrl/Cmd+Y` 或 `Ctrl/Cmd+Shift+Z` | 焦点不在文本输入框且处于数据源视图「纠错编辑」模式 | 重做最近一步已撤销的受控单元格修改 |
 | `Ctrl+P` / `Cmd+P` | 处于报告生成视图（`/report`） | 基于当前报告规格编译多页矢量 PDF 并唤起系统原生打印面板（确保分页与导出 PDF 100% 一致） |
 | `Esc` | 按顶层浮层栈自顶向下依次响应 | 依次关闭：二次确认弹窗 → 导出/明细模态框 → 体检/审计抽屉 → 表内浮动搜索条 → 退出正在编辑的单个单元格 |
 
@@ -158,8 +159,8 @@
 
 #### 5.1.1 导入触发入口与输入契约
 
-1. **原生文件对话框导入**：点击「选择文件」或按 `Ctrl/Cmd+O`，过滤器默认展示全部 `15` 种受支持扩展名，支持单次勾选多个异构文件批量导入。
-2. **窗口任意位置原生拖放**：从操作系统资源管理器/Finder 将一个或多个文件拖入应用窗口任意位置时，界面浮现半透明毛玻璃拖放引导遮罩；松开鼠标即启动与文件对话框完全一致的导入流水线。
+1. **原生文件对话框导入**：点击「选择文件」或按 `Ctrl/Cmd+O`，由受信任 Rust 后端唤起系统原生多选文件框（过滤器默认展示全部 `15` 种受支持扩展名），在进程内存授权登记表中完成规范化真实路径登记后批量导入。
+2. **窗口任意位置原生拖放**：从操作系统资源管理器/Finder 将一个或多个文件拖入应用窗口任意位置时，界面浮现半透明毛玻璃拖放引导遮罩；松开鼠标时由 Rust 窗口层直接捕获原生 `DragDrop` 事件完成真实路径授权登记，启动与文件对话框完全一致的导入流水线。
 3. **系统剪贴板一键粘贴**：在数据源空状态点击「从剪贴板粘贴」或工具栏点击「粘贴新建数据源」，读取系统剪贴板中的表格内容（优先识别 HTML `<table>` 保留文本前导零，否则按制表符/分隔符文本解析），生成独立内存数据源（命名为 `剪贴板数据_YYYYMMDD_HHMMSS`）。
 
 #### 5.1.2 15 种支持文件格式详细解析规格
@@ -312,7 +313,7 @@
    - 存在 `active` 覆写的单元格自动屏蔽原导入阶段记录的 `display` 与 `formula`，右上角由绿色公式角标切换为浅琥珀色修改角标，悬停同时呈现 `最初原值` 与 `当前修改值`。
 3. **变更审计抽屉、撤销/重做与精准还原**：
    - 工具栏实时展示当前存在有效修改的唯一单元格计数按钮（如 `已修改 4 格`），点击展开右侧「修改记录」抽屉，按最新修改时间倒序列出每一格的列名、1-based 行号、`最初原值 → 当前值`、修改时间，点击条目直接滚动定位到该单元格；
-   - **独立撤销/重做栈**：在数据源纠错编辑态按 `Ctrl/Cmd+Z` 按时间逆序撤销最近一次单元格修改，按 `Ctrl/Cmd+Y`（macOS `Cmd+Shift+Z`）重做；撤销状态下若产生新的单元格编辑，自动废弃未重做的历史分支；
+   - **独立撤销/重做栈**：在数据源纠错编辑态按 `Ctrl/Cmd+Z` 按时间逆序撤销最近一次单元格修改，按 `Ctrl/Cmd+Y` 或 `Ctrl/Cmd+Shift+Z` 重做；撤销状态下若产生新的单元格编辑，自动废弃未重做的历史分支；
    - **单格与全表还原**：点击审计抽屉某条目的「恢复原值」立即清除该格全部修改记录回到最初原值；点击抽屉顶部「全部恢复原值」（弹出二次确认框）一键清空整表所有修改；一旦某格恢复无覆写状态，其原本携带的 Excel 显示格式、公式文本与绿色公式角标立即完整重现；
    - **与 Recipe 解耦约束**：受控单元格编辑绑定具体行号，不写入 `.tablesmith-steps.json` 跨表重放步骤文件。
 
@@ -543,10 +544,10 @@
    - **数据摘要表模块（`summaryTable`）**：配置表格标题、绑定任意已打开工作表（支持勾选读取当前未提交加工/透视预览）、自由勾选需输出的列集合、设定摘要最大行数（`10 ~ 500` 行，默认 `30` 行）及值显示模式（默认「Excel 格式」）；
    - **分析结论模块（`markdownNotes`）**：支持编写小节标题与受限安全 Markdown 文本（仅解析 `#` / `##` / `###` 三级标题、`**加粗**`、`*斜体*`、`- ` 无序列表、`1. ` 有序列表与空行分段；任何原始 HTML 标签与内联脚本在预览与编译两端一律剥离按纯文本安全转义）；
    - **手动分页符模块（`pageBreak`）**：在指定模块后强制开启新的一页 A4 纸。
-3. **原生多页矢量 PDF 编译输出与打印一致性要求**：
-   - 全局页面设置支持 **A4 纵向（210 × 297 mm）** 与 **A4 横向（297 × 210 mm）** 切换、自定义页眉眉题文案、底栏自动页码开关（格式：`第 X 页 / 共 Y 页`）；
-   - **工业级多页排版品质**：由 Rust 本地嵌入式 Typst 排版引擎直接生成 PDF 1.7 字节流——所有标题、KPI 数字、表格内容与分析结论均为 **100% 原生矢量字形（支持在任意 PDF 阅读器中划选文字、复制文本、`Ctrl+F` 全文检索）**；所有图表均为 **100% 原生矢量路径（放大至 800% 依然边缘锐利无锯齿）**；跨越多页的数据摘要表在**每一续页顶部自动重复渲染表头行**，且单行单元格绝不在页面底部被横向腰斩；小节标题开启防孤行保护（不单独留在页底而正文落入下页），图表块保持整块不跨页撕裂；
-   - 应用安装包内嵌开源 `SIL OFL-1.1` 中文字体子集（完整覆盖《通用规范汉字表》8,105 个汉字、GB2312 全部字符集、ASCII 及 `¥$€£₩฿%‰` 财务符号），在未安装系统商业中文字体的精简环境下仍可 100% 离线输出一致锐利的中文报告（同时挂载本机系统中文字体作为生僻字回退）；按 `Ctrl/Cmd+P` 打印时直接基于同一 Typst 引擎生成临时矢量 PDF 后调起系统原生打印面板，确保打印成品的分页位置、重复表头与页码和导出 PDF 100% 严格一致。
+3. **原生多页矢量 PDF 编译输出、字体选择与打印一致性要求**：
+   - 全局页面设置支持 **A4 纵向（210 × 297 mm）** 与 **A4 横向（297 × 210 mm）** 切换、自定义页眉眉题文案、底栏自动页码开关（格式：`第 X 页 / 共 Y 页`），并提供 **「标题字体」** 与 **「正文字体」** 两个独立选择控件（均具备可见中文标签与 `aria-label`）：取值限定为枚举 **「黑体」**（`sans`：西文 `Inter` + 中文思源黑体 `Noto Sans SC`）与 **「宋体」**（`serif`：西文 `Source Serif 4` + 中文思源宋体 `Noto Serif SC`），默认值均为「黑体」，等宽代码与数字场景配对 `JetBrains Mono`；右侧实时 A4 预览画布同步反映所选标题与正文字体风格；
+   - **工业级多页排版品质**：由 Rust 本地嵌入式 Typst 排版引擎按西文字体在前、中文字体在后的确定性字体链直接生成 PDF 1.7 字节流——所有标题、KPI 数字、表格内容与分析结论均为 **100% 原生矢量字形（支持在任意 PDF 阅读器中划选文字、复制文本、`Ctrl+F` 全文检索）**；所有图表均为 **100% 原生矢量路径（放大至 800% 依然边缘锐利无锯齿）**；跨越多页的数据摘要表在**每一续页顶部自动重复渲染表头行**，且单行单元格绝不在页面底部被横向腰斩；小节标题开启防孤行保护（不单独留在页底而正文落入下页），图表块保持整块不跨页撕裂；
+   - **内置完整版静态字体与机器无关输出**：安装包 `resources/fonts/` 目录随附 9 个官方发布版 `SIL OFL-1.1` 静态字体文件（`NotoSansSC-Regular.otf` / `NotoSansSC-Bold.otf` 各 `31,036` 字形、`30,890` Unicode 码位；`NotoSerifSC-Regular.otf` / `NotoSerifSC-Bold.otf` 各 `31,058` 字形、`30,928` Unicode 码位；`Inter-Regular.ttf` / `Inter-Bold.ttf`、`SourceSerif4-Regular.otf` / `SourceSerif4-Bold.otf`、`JetBrainsMono-Regular.ttf`）及四套字体家族的 `OFL-1.1` 许可证原文。PDF 编译器仅从应用打包资源目录加载上述静态字体，完全禁用操作系统字体扫描与回退，确保同一份 `ReportDocumentSpec` 在任何机器上生成的 PDF 使用完全一致的字形（涵盖常见汉字及 GB18030 扩展区人名生僻字）；应用主界面继续采用操作系统原生界面字体栈，不加载内置报告字体。按 `Ctrl/Cmd+P` 打印时直接基于同一 Typst 引擎生成临时矢量 PDF 后调起系统原生打印面板，确保打印成品的分页位置、重复表头与页码和导出 PDF 100% 严格一致。
 
 ---
 
@@ -581,7 +582,7 @@
 | 资源指标 | 硬性配额上限 | 超限保护与降级机制 |
 | :--- | :--- | :--- |
 | **WebView 前端 JS 堆内存** | 打开并高频操作 100 万行表时恒定 `< 250 MB` | 全局 Store 严禁存行数据；虚拟表格最多缓存 25 块（5,000 行）；图表最多渲染 2,000 点；离屏 SVG 导出实例用毕立即销毁 |
-| **本地 DuckDB 引擎内存池** | `min(系统物理内存 × 40%, 4 GB)` | 内存触顶自动向应用私有 `tmp/` 目录流式溢写外部排序与哈希聚合分块（Out-of-Core），严禁触发进程 OOM 崩溃 |
+| **本地 DuckDB 引擎内存池** | `本机实际物理内存 × 40%`（无固定 GB 封顶，最低保护下限 `256 MiB`） | 启动时按本机实际物理内存动态换算并将上限数值记录至本地诊断日志；内存触顶自动向应用私有 `tmp/` 目录流式溢写外部排序与哈希聚合分块（Out-of-Core），严禁触发进程 OOM 崩溃 |
 | **流式 `.xlsx` 导出内存开销** | 导出 50 万行 `.xlsx` 额外峰值内存 `< 100 MB` | 采用常量内存行流式刷盘模式，逐批从引擎游标拉取写出，不在内存驻留整本工作簿 |
 | **前端 UI 主线程单次阻塞** | 任意交互帧同步脚本执行 `< 50 ms` | 禁止在前端主线程执行任何全表遍历或大文件字符串拼接；耗时计算 100% 运行于 Rust 工作线程或独立 Web Worker |
 | **恶意结构拒绝耗时上限** | 拦截深嵌套 JSON、YAML 炸弹、XML XXE/DTD、ZIP 炸弹 `≤ 5.0 s` | 在字节流与词法扫描层实时执行计数器熔断，绝不等构建完整内存树后再检查 |
@@ -591,9 +592,10 @@
 ### NFR-02：信息安全、隐私保护与纵深防御规格
 
 1. **零外联网络隔离保证**：应用正常运行时发出的外部互联网 HTTP/HTTPS/WebSocket 请求数严格等于 `0`；WebView 内容安全策略（CSP）锁死 `connect-src 'self' ipc: http://ipc.localhost`，从浏览器内核层面阻断一切外部网络通信与远程脚本加载。
-2. **非受信前端与最小权限沙箱**：
+2. **非受信前端、最小权限沙箱与读取侧授权路径登记**：
    - 严格将 WebView 前端视为非受信边界（Untrusted），Rust 后端对每一个 IPC 调用的 `path`、`sheetId`、`colIdx`、`rowId`、`expr`、`targetPath` 执行独立完整的合法性与范围校验；
-   - Tauri Capabilities 严禁开启 `fs:allow-all` 或 `shell:allow-execute` 任意命令执行权限；定位导出文件所在目录仅允许由受信任 Rust 代码在校验目标文件真实存在后调用系统资源管理器 API。
+   - Tauri Capabilities（`src-tauri/capabilities/default.json`）仅声明 `core:default`，不引入任意文件系统插件或 `shell:allow-execute` 命令执行权限，也不向前端暴露直接打开原生文件对话框的权限；定位导出文件所在目录仅允许由受信任 Rust 代码在校验目标文件真实存在后通过无 Shell 拼接的系统参数接口调用资源管理器；
+   - **读取侧受信任路径登记表（`AuthorizedReadRegistry`）**：Rust 进程在内存中维护仅对本次运行生效的已授权常规文件真实路径集合（`canonicalize` 后存储，绝不落盘），登记入口严格锁定为由 Rust 直接控制的 3 条受信任途径：① 原生导入文件多选框（`pick_open_files(import)`）、② 原生步骤配方文件单选框（`pick_open_files(recipe)`）、③ 主窗口原生 `DragDrop` 拖放事件。所有接受文件路径读取用户磁盘文件的命令（`import_file_to_workspace`、`read_file_bytes`、`read_recipe_file`）在读取前必须先拒绝相对路径与符号链接、校验路径大小写与真实路径一致并核验该规范化路径存在于登记表内，否则立即返回 `PERMISSION_DENIED`（桌面自动化 E2E 测试仅在本机同一用户同时显式设置 `TABLESMITH_APP_DATA_DIR` 与 `TABLESMITH_E2E_GRANT_DIR` 两个环境变量时放行该测试授权目录内的常规文件）。
 3. **十二类核心安全威胁防御要求**：
    - **防目录穿越与符号链接逃逸**：所有导出写入仅允许落入应用私有数据目录、操作系统默认下载/文档目录，或用户通过原生文件夹对话框显式授权并记录在受信任数据库白名单中的目录；写入前对目标父目录执行真实物理路径规范化（`canonicalize`）校验，阻断利用目录内恶意符号链接（Symlink / NTFS Junction）越界写入系统敏感目录；
    - **防文件覆盖与路径注入**：导出文件名剥离一切路径分隔符、控制字符与系统保留名，强制经过原子唯一路径递增检查；
@@ -606,7 +608,7 @@
    - **防跨站脚本（XSS）与排版引擎越权读盘**：前端代码禁用未经净化的 HTML 注入；报表结论 Markdown 剥离全部 HTML 标签；本地嵌入式 Typst 排版器运行在自定义纯内存虚拟文件系统沙箱内，物理阻断模板指令读取任何本机磁盘文件；
    - **防敏感数据旁路残留**：清洗或脱敏修改单元格后同步擦除其旧显示文本与公式文本；
    - **防日志泄露业务隐私**：诊断日志与错误提示仅允许记录文件名摘要/长度、行数统计、阶段耗时与错误码，严禁将用户单元格业务数据写入日志文件；
-   - **防供应链与仓库密钥泄露**：依赖锁文件（`Cargo.lock` 与 `package-lock.json`）纳入版本控制锁定哈希；全部测试夹具 100% 脱敏；每次代码提交强制通过 `gitleaks --redact=100` 扫描零告警。
+   - **防供应链、许可证违规与仓库密钥泄露**：依赖锁文件（`Cargo.lock` 与 `package-lock.json`）纳入版本控制并全部使用精确版本号锁定；前后端依赖许可证自动门禁严格校验白名单（`MIT`、`Apache-2.0`、`Apache-2.0 WITH LLVM-exception`、`BSD-2-Clause`、`BSD-3-Clause`、`ISC`、`Unlicense`、`Zlib`、`Unicode-3.0`、`Unicode-DFS-2016`、`BSL-1.0`、`CC0-1.0`、`0BSD`、`CDLA-Permissive-2.0`、`MPL-2.0`，其中 `MPL-2.0` 仅允许原样依赖且严禁修改源码；内置字体采用 `SIL OFL-1.1`）；全部测试夹具 100% 脱敏；代码提交与 CI 强制通过 `gitleaks 8.30.1`（`--redact=100`）扫描零告警。
 
 ---
 
@@ -631,7 +633,12 @@
 ### NFR-04：可靠性、原子恢复与长稳运行规格
 
 1. **事务原子性**：所有工作区结构变更（导入提交、关闭数据源、应用/撤销处理步骤、提交覆盖工作表、受控单元格编辑）均在本地数据库 ACID 事务中执行；进程意外终止或断电重启后不出现半张残表或元数据悬空引用。
-2. **工作区数据库损坏自愈**：应用启动初始化时校验本地 `workspace.duckdb` 头结构与 `schema_version = 1` 元数据表完整性；若因极端硬件掉电导致数据库文件损坏无法挂载，自动将其重命名隔离为 `workspace.duckdb.corrupt.<timestamp>`，立即初始化全新可用工作区并向用户弹出清晰通知说明（磁盘上的用户原始业务文件毫发无损）。
+2. **单实例守卫、工作区打开失败四分类与事务化迁移**：
+   - 应用通过 `tauri-plugin-single-instance` 保证单用户会话单实例运行（二次启动聚焦既有主窗口并退出），并在启动挂载本地 `workspace.duckdb` 时执行严格失败分类，杜绝将文件占用、临时 I/O 异常或版本差异误判为损坏而静默重建丢失数据：
+     - **被占用或锁定 / 磁盘权限异常**：检测到数据库写锁冲突或目录读写受阻时，绝不重命名或隔离现有文件，向用户展示明确的中文原生错误对话框后安全退出；
+     - **低版本工作区平滑迁移（`schema_version < 当前程序版本`）**：先将原 `workspace.duckdb`（及存在的 `.wal`）完整复制备份为 `workspace.duckdb.bak-v<旧版本>-<时间戳>`（及对应 `.wal`），随后在单个事务内按有序迁移注册表依次执行升级脚本并更新 `schema_version`；任一步失败立即回滚事务、完整保留备份文件并弹窗告知用户；
+     - **高版本工作区防降级破坏（`schema_version > 当前程序版本`）**：拒绝打开且不改动任何磁盘文件，弹窗提示用户升级表匠至最新版本；
+     - **确认文件损坏自愈**：仅当确认文件未被占用且具备读写权限，但因断电损坏头结构、校验失败、核心元数据表丢失或跨大版本底层存储格式无法挂载时，才将其重命名隔离为 `workspace.duckdb.corrupt.<timestamp>`（含 `.wal`），立即重建全新可用工作区并通过 `recoveredFromCorruption` 向前端发出明确恢复提示（用户磁盘原始业务文件毫发无损）。
 3. **I/O 异常优雅恢复**：磁盘剩余空间不足、目标目录变为只读、导入中途移动或拔出外置 U 盘时，捕获底层系统 I/O 错误转化为明确的中文可恢复提示（提供重新选择目录或重试入口），不白屏、不闪退、不泄漏未关闭的文件句柄。
 4. **长时间运行稳定性与零残留退出**：连续运行 8 小时执行不少于 200 次大表切换、筛选、透视、图表重绘与 PDF 导出，进程内存曲线平稳收敛无持续单调增长；关闭主窗口或自动化测试结束退出时，所有后台工作线程、数据库连接与临时溢写文件 100% 释放，操作系统进程表零残留孤儿进程。
 
@@ -648,10 +655,10 @@
 
 | 规格维度 | Windows 交付标准 | macOS 交付标准 |
 | :--- | :--- | :--- |
-| **操作系统版本** | Windows 10（1809+）/ Windows 11 `x86_64` | macOS 10.15+（Universal 通用架构，单包原生运行于 Apple Silicon 与 Intel） |
-| **分发产物形态** | NSIS `.exe` 安装程序、`.msi` 企业安装包、免安装便携 `.zip` | 标准 `.dmg` 拖拽安装镜像 |
-| **安装包体积预算** | 单架构安装包压缩体积 `≤ 35 MB` | Universal 双架构 `.dmg` 镜像体积 `≤ 60 MB` |
-| **签名与首次运行体验** | Release 编译声明 Windows GUI 子系统，启动与文件定位全程无命令行黑框闪现 | 采用零年费 Ad-hoc 签名构建，随附清晰图文/命令行指引（右键点击「打开」或执行 `xattr -cr /Applications/Tablesmith.app`）完成首次 Gatekeeper 放行 |
+| **操作系统版本** | Windows 10（1809+）/ Windows 11 `x86_64` | macOS 13.3 Ventura 及以上（仅 Apple Silicon `aarch64-apple-darwin`） |
+| **分发产物形态** | NSIS `.exe` 安装程序、`.msi` 企业安装包、免安装便携 `-portable.zip` | Apple Silicon 单架构标准 `.dmg` 拖拽安装镜像 |
+| **安装包体积预算** | NSIS 安装包 `≤ 57 MB`、`.msi` 安装包 `≤ 74 MB`、便携 `.zip` `≤ 74 MB`（均含 9 个完整版静态开源字体资源，按实测值 `× 1.15` 向上取整至 MB 锁定） | Apple Silicon `.dmg` 镜像体积 `≤ 62 MB`（含 9 个完整版静态开源字体资源，按实测值 `× 1.15` 向上取整至 MB 锁定） |
+| **签名、校验与首次运行体验** | Release 编译声明 Windows GUI 子系统（全程无黑框闪现）；不做商业 Authenticode 代码签名，随 Release 附 `SHA256SUMS.txt` 供执行 `Get-FileHash -Algorithm SHA256 <文件>` 校验；首次运行遇 Windows Defender SmartScreen 提示时点击 **「更多信息」→「仍要运行」** 放行 | 仅针对 Apple Silicon 采用零年费 Ad-hoc 签名构建，随附 `SHA256SUMS.txt`（`shasum -a 256 -c SHA256SUMS.txt --ignore-missing`）及首次 Gatekeeper 放行指引：按住 `Control`/右键点击「打开」→「打开」，或执行 `xattr -cr /Applications/Tablesmith.app` |
 
 ---
 
@@ -672,18 +679,18 @@
 
 | 需求编号 | 量化通过判据（Pass Criteria） | 底层单元 / 真值对拍 / 变异测试 | 桌面端 E2E / 视觉 / 安全验证 |
 | :--- | :--- | :--- | :--- |
-| **FR-00** | 五大视图切换激活表 100% 同步；未关闭数据源、覆写与未提交步骤重启完整恢复；快捷键按焦点优先级准确响应无误触；取消任务 `≤ 300 ms` 干净复位 | 工作区状态持久化单测、快捷键仲裁单测、Rust `TaskRegistry` 取消竞态单测 | 会话持久化重启 E2E、`tools/verify-ergonomics-e2e.cjs` |
-| **FR-01** | 15 种扩展名与 `sample-data/import-corpus/` 下 23 份异构难点语料 100% 准确入库；财务复杂模型 25 万+单元格与桌面 Excel `Value2` 零偏差；四舍五入/去前导零/替换显示值/日期偏移 4 类变异 100% 被拦截；超 200 MB、ZIP 炸弹、超 1,024 列、加密表、512+ 层 JSON、YAML 炸弹、XXE 全部 `≤ 5 s` 安全阻断 | `import.test.ts`、`rawValues.test.ts`、`corpus.test.ts`、`parity.test.ts`、Rust `import` 与 `security` 单测、`scripts/check-raw-value-guard.py` | `tools/verify-import-e2e.cjs`、`tools/verify-corpus-e2e.cjs` |
-| **FR-02** | 显示文本与桌面 Excel `Range.Text` 逐格一致；五态单元格角标与悬停提示 100% 符合真值表；100 万行（含并发后台查询下）滚动 `≥ 55 fps`；排序空值恒排尾；`Ctrl+F` 搜索跨块居中高亮；跨块框选 `Ctrl+C` TSV 粘贴回 Excel 行列零错位且状态栏快算精确 | `display.test.ts`、`numberFormat.test.ts`、`formulas.test.ts`、Rust 分页/搜索/选区 TSV 与 `FSUM` 单测 | `tools/verify-display-e2e.cjs`、`tools/verify-formulas-e2e.cjs`、大表检索复制 E2E |
-| **FR-03** | 11 类体检规则在随机种子故障注入表上 100% 召回、合并报表小标题行零误报、体检前后数据哈希完全一致；7 类可修复项一键生成清洗步骤并支持撤销 | `healthCheck.test.ts`、Rust 向量化体检引擎与步骤映射单测 | `tools/verify-health-e2e.cjs` |
-| **FR-04** | 默认只读锁定生效；编辑仅写覆写层且磁盘源文件 SHA-256 不变；伴生索引与未提交步骤快照同步刷新；撤销/重做/单格还原/全表还原四态转换精确，还原后原公式与显示格式自动重现 | Rust `cell_edits` 三态状态机与 `COALESCE` 叠加查询单测 | 受控纠错与审计抽屉 E2E |
-| **FR-05** | 9 类清洗与桌面 Excel 口径一致（裸数字 vs 格式文本区分、前导零与超 15 位长数字按文本防精度截断）；脱敏后原 `display`/`formula` 100% 清零；27 个 AST 函数全覆盖正常/空值/错误传播边界，非法函数与注入载荷 100% 阻断 | `processOps.test.ts`、`displayOps.test.ts`、Rust AST 编译器 27 函数全覆盖单测 | `tools/verify-steps-e2e.cjs`、AST 表达式实时预览 E2E |
-| **FR-06** | 单值与多值透视所有数值格及三类总计与桌面 Excel 差值 `< 10^-9`；空串维度桶、字面 `"总计"` 行与系统总计格严格隔离；双击任意数值格下钻结果与 Excel `ShowDetail` 逐行一致 | `pivot.test.ts`、Rust 多值透视 `FSUM` 与确定性下钻单测 | `tools/verify-pivot-drill-e2e.cjs` |
-| **FR-07** | 14 类单表算子记录、逐步撤销、重置、覆盖（清空旧覆写防错位）、步骤文件导出与跨表重放逐格一致；静态列名演化预检对任意步骤缺列或重名冲突 100% 原子阻断且零污染目标表；跨视图切换与重启不丢未提交步骤 | `recipe.test.ts`、Rust `recipe` Schema 与静态列名推演单测 | `tools/verify-steps-e2e.cjs` |
-| **FR-08** | 基准表/对比表在随机植入增/删/改/重复键/空键下统计与明细 100% 精确；4 类 JOIN 行数及右表重复键双模式（VLOOKUP 首条匹配 vs 全展开）零偏差；多表 Union 列对齐与来源列准确 | `compare.test.ts`、`join.test.ts`、Rust 对比/JOIN/Union 单测 | `tools/verify-compare-e2e.cjs` |
-| **FR-09** | 5 格式双向往返逐格零失真（含前导零、超 15 位整数、小数尾随零、布尔词、特殊字符、空值）；多工作表打包 `.xlsx` 流式低内存成功；SQL DDL + `INSERT` 可在标准引擎直接执行；防覆盖递增与符号链接（含悬空 Symlink）越界拦截 100% 生效 | `exportRoundTrip.test.ts`、Rust 6 格式流式写出器与 `security` 路径单测 | 多格式往返与防覆盖导出 E2E |
-| **FR-10** | 缺失值 `null` 断点不填零；双轴组合图、>2,000 行自动聚合、8 套色板、3px 光晕标签、2x PNG 与无损 SVG 导出完好；编译产出的多页 PDF 经解析校验确认文字 100% 可提取搜索、内嵌矢量路径、跨页表重复表头、无断行腰斩 | `chartOptionBuilder` 单测、Rust `SandboxedReportWorld` 编译与 `pypdf`/`pdfplumber` 多页结构校验 | `tablesmith-verify`（`tools/verify-ui.cjs` 5 大 P0 场景像素级截图自检）、多页矢量 PDF E2E |
-| **NFR-01~06** | `PERF-01 ~ PERF-15` 全部达标；前端堆内存 `< 250 MB`；12 类攻击载荷全部安全拒绝；外联请求数 `= 0`；明暗双模式零白块零单字折行；`gitleaks` 零告警；退出零残留进程；Windows 与 macOS 安装包构建并真机启动通过 | 百万行自动化性能压测套件、12 类安全红队测试套件、`gitleaks` | `tablesmith-verify`、GitHub Actions 双平台矩阵构建与真机验证 |
+| **FR-00** | 五大视图切换激活表 100% 同步；单实例保护与工作区打开失败四分类（锁占用/备份迁移回滚/高版本拒绝/损坏隔离）准确生效；未关闭数据源、覆写与未提交步骤重启完整恢复；快捷键按焦点优先级准确响应无误触；取消任务 `≤ 300 ms` 干净复位 | `src-tauri/src/engine/pool.rs`（`workspace_open_classifies_lock_migration_rollback_newer_and_corruption`、`memory_limit_pure_calculation_scales_at_40_percent_without_fixed_cap`）、`src-tauri/src/tasks.rs`（`pre_cancel_blocks_registration`、`active_cancel_sets_token`）、`src/hooks/useGlobalShortcuts.test.ts`、`src/hooks/useCancelableTask.test.tsx` | `tools/verify-ergonomics-e2e.cjs`、`tools/verify-v1-report-edit-e2e.cjs` |
+| **FR-01** | 15 种扩展名与 `sample-data/import-corpus/` 下 23 份异构难点语料 100% 准确入库；财务复杂模型 25 万+单元格与桌面 Excel `Value2` 零偏差；四舍五入/去前导零/替换显示值/日期偏移 4 类变异 100% 被拦截；未登记读取路径、超 200 MB、ZIP 炸弹、超 1,024 列、加密表、512+ 层 JSON、YAML 炸弹、XXE 全部 `≤ 5 s` 安全阻断 | `src-tauri/src/import/parity_tests.rs`（`import_corpus_23_files_match_expected`、`raw_values_equal_excel`）、`src-tauri/src/import/bounded_io.rs`、`src-tauri/src/import/detector.rs`、`src-tauri/src/import/json_stream.rs`、`src-tauri/src/import/yaml_safe.rs`、`src-tauri/src/import/xml_xsd.rs`、`src-tauri/src/security.rs`（`authorized_registry_blocks_unregistered_relative_case_and_symlink_bypasses`）、`scripts/check-raw-value-guard.py` | `tools/verify-import-e2e.cjs`、`tools/verify-corpus-e2e.cjs` |
+| **FR-02** | 显示文本与桌面 Excel `Range.Text` 逐格一致；五态单元格角标与悬停提示 100% 符合真值表；100 万行（含并发后台查询下）滚动 `≥ 55 fps`；排序空值恒排尾；`Ctrl+F` 搜索跨块居中高亮；跨块框选 `Ctrl+C` TSV 粘贴回 Excel 行列零错位且状态栏快算精确 | `src-tauri/src/import/numfmt.rs`（`renders_zh_cn_builtins_and_custom_formats`）、`src-tauri/src/import/parity_tests.rs`（`numfmt_matches_excel_reference_display_text`）、`src-tauri/src/engine/query_builder.rs`、`src-tauri/src/perf_sla_tests.rs`（`perf_sla_million_row_all_metrics`） | `tools/verify-display-e2e.cjs`、`tools/verify-formulas-e2e.cjs`、`tools/verify-ergonomics-e2e.cjs` |
+| **FR-03** | 11 类体检规则在故障注入表上 100% 召回、合并报表小标题行零误报、体检前后数据哈希完全一致；7 类可修复项一键生成清洗步骤并支持撤销 | `src-tauri/src/ops/health.rs`、`src-tauri/src/integration_tests.rs`（`health_check_detects_all_11_rules_and_exempts_section_rows`、`health_defects_csv_matches_planted_json_exactly`） | `tools/verify-health-e2e.cjs` |
+| **FR-04** | 默认只读锁定生效；编辑仅写覆写层且磁盘源文件 SHA-256 不变；伴生索引与未提交步骤快照同步刷新；撤销/重做/单格还原/全表还原四态转换精确，还原后原公式与显示格式自动重现 | `src-tauri/src/ops/cell_edits.rs`、`src-tauri/src/integration_tests.rs`（`controlled_edit_three_state_and_step_replay_linkage`） | `tools/verify-v1-report-edit-e2e.cjs` |
+| **FR-05** | 9 类清洗与桌面 Excel 口径一致（裸数字 vs 格式文本区分、前导零与超 15 位长数字按文本防精度截断）；脱敏后原 `display`/`formula` 100% 清零；27 个 AST 函数全覆盖正常/空值/错误传播边界，非法函数与注入载荷 100% 阻断 | `src-tauri/src/ops/numeric_date.rs`、`src-tauri/src/ops/clean_mask.rs`、`src-tauri/src/ops/expr_ast.rs`、`src-tauri/src/integration_tests.rs`（`ast_all_27_whitelisted_functions_and_security`） | `tools/verify-steps-e2e.cjs` |
+| **FR-06** | 单值与多值透视所有数值格及三类总计与桌面 Excel 差值 `< 10^-9`；空串维度桶、字面 `"总计"` 行与系统总计格严格隔离；双击任意数值格下钻结果与 Excel `ShowDetail` 逐行一致 | `src-tauri/src/ops/pivot.rs`、`src-tauri/src/integration_tests.rs`（`pivot_drill_and_compare_join_union_and_chart_kpi`、`pivot_matches_excel_com_oracle`） | `tools/verify-pivot-drill-e2e.cjs` |
+| **FR-07** | 14 类单表算子记录、逐步撤销、重置、覆盖（清空旧覆写防错位）、步骤文件导出与跨表重放逐格一致；静态列名演化预检对任意步骤缺列或重名冲突 100% 原子阻断且零污染目标表；跨视图切换与重启不丢未提交步骤 | `src-tauri/src/ops/recipe.rs`、`src-tauri/src/integration_tests.rs`（`controlled_edit_three_state_and_step_replay_linkage`） | `tools/verify-steps-e2e.cjs` |
+| **FR-08** | 基准表/对比表在植入增/删/改/重复键/空键下统计与明细 100% 精确；4 类 JOIN 行数及右表重复键双模式（VLOOKUP 首条匹配 vs 全展开）零偏差；多表 Union 列对齐与来源列准确 | `src-tauri/src/ops/compare_join.rs`、`src-tauri/src/integration_tests.rs`（`pivot_drill_and_compare_join_union_and_chart_kpi`） | `tools/verify-compare-e2e.cjs` |
+| **FR-09** | 5 格式双向往返逐格零失真（含前导零、超 15 位整数、小数尾随零、布尔词、特殊字符、空值）；多工作表打包 `.xlsx` 流式低内存成功；SQL DDL + `INSERT` 可在标准引擎直接执行；防覆盖递增与符号链接（含悬空 Symlink）越界拦截 100% 生效 | `src-tauri/src/export/xlsx_writer.rs`、`src-tauri/src/export/text_writers.rs`、`src-tauri/src/security.rs`、`src-tauri/src/integration_tests.rs`（`five_format_char_exact_lossless_round_trip`） | `tools/verify-v1-report-edit-e2e.cjs`、`tools/verify-ui.cjs` |
+| **FR-10** | 缺失值 `null` 断点不填零；双轴组合图、>2,000 行自动聚合、8 套色板、3px 光晕标签、2x PNG 与无损 SVG 导出完好；黑体/宋体选择生效，编译产出的多页 PDF 仅内嵌内置静态字体、文字与 GB18030 生僻字 100% 可提取搜索、跨页表重复表头、无断行腰斩 | `src/services/chartOptionBuilder.test.ts`、`src/services/markdownSanitizer.test.ts`、`src-tauri/src/export/pdf_typst.rs`、`src-tauri/src/integration_tests.rs`（`sandboxed_typst_pdf_compiles_multipage_cjk_and_blocks_disk_reads`、`report_font_selection_serialization_and_rare_gb18030_pdf_compile`）及 `pypdf`/`pdfplumber` 校验 | `npm run verify:ui`（`tools/verify-ui.cjs` 5 大 P0 场景明暗双模式共 10 张截图自检）、`tools/verify-v1-report-edit-e2e.cjs` |
+| **NFR-01~06** | `PERF-01 ~ PERF-15` 全部达标；前端堆内存 `< 250 MB`；12 类攻击载荷与未授权读路径全部安全拒绝；外联请求数 `= 0`；明暗双模式零白块零单字折行；`cargo deny`、`check-npm-licenses.mjs` 与 `gitleaks 8.30.1` 零告警；退出零残留进程；Windows x64 与 macOS Apple Silicon 安装包构建通过 | `npm run perf`（`src-tauri/src/perf_sla_tests.rs`）、`src-tauri/src/integration_tests.rs`（`security_red_team_12_payloads_blocked_under_5s`）、`cargo deny check`、`scripts/check-npm-licenses.mjs`、`gitleaks 8.30.1` | `npm run verify:e2e`、`npm run verify:ui`、`.github/workflows/ci.yml` 与 `.github/workflows/security-audit.yml` |
 
 ---
 
@@ -697,5 +704,5 @@
 | **M2：高频看表交互与全格式安全导出** | 落地多列排序、列头去重搜索多选筛选、`Ctrl/Cmd+F` 跨块搜索跳转、跨块框选 `Ctrl/Cmd+C` TSV 复制与状态栏快算、列冻结；落地 5 格式双向流式互转、SQL（含 DDL）导出、多表打包 `.xlsx`、受信任目录白名单与防覆盖递增落盘 | M1 | 5 格式往返零失真；50 万行 `.xlsx` 流式导出内存 `< 100 MB`；路径穿越与符号链接逃逸测试 100% 阻断 |
 | **M3：清洗脱敏、AST 表达式、多值透视与对账关联** | 落地 9 类清洗算子、5 类脱敏、复合筛选、27 函数白名单 AST 表达式编译器与前 5 行实时预览、四象限多值透视表与无截断切片器、双击明细下钻、步骤链（Recipe）持久化与静态预检重放、跨表 Compare / 4 类 JOIN / Union | M1、M2 | 去重/筛选/算术/透视/下钻与桌面 Excel 逐格逐行一致；AST 注入与步骤缺列/重名预检 100% 原子阻断；100 万行透视 `≤ 1.5 s`、50 万行双表对比 `≤ 3.5 s` |
 | **M4：11 类只读数据体检与受控单元格纠错** | 落地 11 类向量化只读数据体检抽屉（含报表小标题行豁免与定位高亮）、7 类体检一键转清洗步骤闭环、数据源受控编辑三态覆写层、变更审计抽屉与独立撤销/重做/还原栈 | M1、M3 | 11 类缺陷注入召回率 100% 且零误报；100 万行体检 `≤ 4 s`；编辑与还原全周期源文件哈希零改动 |
-| **M5：工业级交互图表与多页矢量 PDF 报告引擎** | 落地 6 大交互图型（含双轴组合图、大表自动分组聚合、8 套色板、3px 光晕标签、2x PNG 与无损 SVG）；落地双栏模块化 A4 报告工作台与 Rust 嵌入式 Typst 沙箱矢量 PDF 编译器（含内嵌开源中文字体与原生矢量打印） | M1 ~ M3 | 10 页含多图与跨页表 PDF 编译 `≤ 500 ms`；文字 100% 可选中搜索、跨页表重复表头、Typst 外部读盘 100% 物理阻断 |
-| **M6：全量性能压测、安全红队审计与双端打包发布** | 执行全套百万行 SLA 基准压测、8 小时稳定性烤机、12 类安全红队回归、`tablesmith-verify` 5 大 P0 场景像素级视觉自检、GitHub Actions CI/CD 流水线打通及 Windows / macOS 安装包构建终验 | M1 ~ M5 | 全部 `FR-00 ~ FR-10` 与 `NFR-01 ~ NFR-06` 门禁 100% 绿灯，正式签发 `v1.0.0` 双端发行版 |
+| **M5：工业级交互图表与多页矢量 PDF 报告引擎** | 落地 6 大交互图型（含双轴组合图、大表自动分组聚合、8 套色板、3px 光晕标签、2x PNG 与无损 SVG）；落地双栏模块化 A4 报告工作台、黑体/宋体选择与 Rust 嵌入式 Typst 沙箱矢量 PDF 编译器（内置 9 个完整版开源静态中英文字体与原生矢量打印） | M1 ~ M3 | 10 页含多图与跨页表 PDF 编译 `≤ 500 ms`；文字与 GB18030 生僻字 100% 可选中搜索、跨页表重复表头、Typst 外部读盘与系统字体依赖 100% 物理阻断 |
+| **M6：全量性能压测、安全红队审计与双端打包发布** | 执行全套百万行 SLA 基准压测（`npm run perf`）、8 小时稳定性烤机、12 类安全红队与读取路径授权回归、`npm run verify:ui` 5 大 P0 场景明暗双模式像素级视觉自检、GitHub Actions CI/CD 流水线打通及 Windows x64 / macOS Apple Silicon 安装包构建终验 | M1 ~ M5 | 全部 `FR-00 ~ FR-10` 与 `NFR-01 ~ NFR-06` 门禁 100% 绿灯，签发 `v1.0.0` 双端发行版草稿 |
