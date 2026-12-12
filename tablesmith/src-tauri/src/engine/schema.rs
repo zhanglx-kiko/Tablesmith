@@ -8,6 +8,17 @@ use crate::types::{ColumnProfile, CompanionFlags, PivotColDescriptor, SheetMeta}
 pub const MAX_COLUMNS: usize = 1_024;
 pub const MAX_ROWS: u64 = 5_000_000;
 pub const MAX_CELL_BYTES: usize = 1024 * 1024;
+pub const CURRENT_SCHEMA_VERSION: i32 = 1;
+
+pub struct SchemaMigration {
+    pub from_version: i32,
+    pub to_version: i32,
+    pub description: &'static str,
+    pub apply: fn(&Connection) -> AppResult<()>,
+}
+
+/// Ordered workspace schema migration registry (V1.0 baseline = v1; future versions append v1->v2, v2->v3).
+pub const WORKSPACE_MIGRATIONS: &[SchemaMigration] = &[];
 
 #[derive(Debug, Clone)]
 pub struct ResolvedSheet {
@@ -79,10 +90,14 @@ pub fn sheet_edits_table(sheet_id: &str) -> AppResult<String> {
 }
 
 pub fn init_workspace_schema(conn: &Connection) -> AppResult<()> {
+    init_workspace_schema_at_version(conn, CURRENT_SCHEMA_VERSION)
+}
+
+pub fn init_workspace_schema_at_version(conn: &Connection, initial_version: i32) -> AppResult<()> {
     conn.execute_batch(
         r#"
         CREATE TABLE IF NOT EXISTS workspace_meta (
-            schema_version         INTEGER PRIMARY KEY CHECK (schema_version = 1),
+            schema_version         INTEGER PRIMARY KEY,
             active_dataset_index   INTEGER NOT NULL DEFAULT 0,
             active_sheet_index     INTEGER NOT NULL DEFAULT 0,
             last_export_dir        VARCHAR,
@@ -153,8 +168,8 @@ pub fn init_workspace_schema(conn: &Connection) -> AppResult<()> {
     if count == 0 {
         let now = chrono::Utc::now().timestamp_millis();
         conn.execute(
-            "INSERT INTO workspace_meta (schema_version, active_dataset_index, active_sheet_index, last_export_dir, authorized_export_dirs, updated_at) VALUES (1, 0, 0, NULL, '[]', ?)",
-            [now],
+            "INSERT INTO workspace_meta (schema_version, active_dataset_index, active_sheet_index, last_export_dir, authorized_export_dirs, updated_at) VALUES (?, 0, 0, NULL, '[]', ?)",
+            duckdb::params![initial_version, now],
         )?;
     }
 
@@ -289,7 +304,16 @@ pub fn resolve_sheet(
     }
 
     // Check temp_views first
-    type TempViewRow = (String, Option<String>, String, String, String, i64, bool, bool);
+    type TempViewRow = (
+        String,
+        Option<String>,
+        String,
+        String,
+        String,
+        i64,
+        bool,
+        bool,
+    );
     let temp_row: Option<TempViewRow> = conn
         .query_row(
             "SELECT physical_table, physical_meta_table, CAST(headers AS VARCHAR), CAST(column_profiles AS VARCHAR), CAST(companion_flags AS VARCHAR), row_count, has_display, has_formulas FROM temp_views WHERE temp_sheet_id = ?",
@@ -344,7 +368,16 @@ pub fn resolve_sheet(
     }
 
     // Look up base sheet
-    type BaseSheetRow = (String, String, String, String, Option<String>, i64, bool, bool);
+    type BaseSheetRow = (
+        String,
+        String,
+        String,
+        String,
+        Option<String>,
+        i64,
+        bool,
+        bool,
+    );
     let base_row: Option<BaseSheetRow> = conn
         .query_row(
             "SELECT name, CAST(headers AS VARCHAR), CAST(column_profiles AS VARCHAR), CAST(companion_flags AS VARCHAR), CAST(pivot_col_meta AS VARCHAR), row_count, has_display, has_formulas FROM sheets WHERE sheet_id = ?",
