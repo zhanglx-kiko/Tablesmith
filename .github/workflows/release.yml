@@ -3,90 +3,202 @@ name: "Release Tablesmith"
 on:
   push:
     tags:
-      - 'v*'
+      - "v*"
   workflow_dispatch:
 
 jobs:
-  release:
-    permissions:
-      contents: write
+  build:
     strategy:
-      fail-fast: false
+      fail-fast: true
       matrix:
         include:
-          - platform: 'macos-latest'
-            args: '--bundles dmg --target universal-apple-darwin'
-          - platform: 'windows-latest'
-            args: '--bundles nsis,msi'
+          - platform: "macos-latest"
+            artifact_name: "bundles-macos-aarch64"
+          - platform: "windows-latest"
+            artifact_name: "bundles-windows-x64"
 
     runs-on: ${{ matrix.platform }}
+    env:
+      PUPPETEER_SKIP_DOWNLOAD: "true"
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+      - name: Setup Node.js LTS
+        uses: actions/setup-node@v7
         with:
           node-version-file: tablesmith/.nvmrc
-          cache: 'npm'
+          cache: "npm"
           cache-dependency-path: tablesmith/package-lock.json
 
-      - name: Install Rust stable
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+      - name: Activate pinned Rust toolchain from rust-toolchain.toml
+        shell: bash
+        run: |
+          rustup show active-toolchain
+          if [ "${{ matrix.platform }}" = "macos-latest" ]; then
+            test "$(uname -m)" = "arm64"
+            rustup target add aarch64-apple-darwin
+          fi
+          rustc --version
+          cargo fmt --version
+          cargo clippy --version
 
       - name: Rust cache
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: tablesmith/src-tauri
 
-      - name: Install frontend dependencies
+      - name: Install cargo-deny 0.22.3 (SHA-256 verified) on macOS
+        if: matrix.platform == 'macos-latest'
+        run: |
+          VER="0.22.3"
+          EXPECTED="be9bf38764d7b87998a27cd1897e507161bd6ac18fca12609cb292b6853ba4c9"
+          ARCHIVE="$RUNNER_TEMP/cargo-deny.tar.gz"
+          curl -fsSL --retry 3 -o "$ARCHIVE" "https://github.com/EmbarkStudios/cargo-deny/releases/download/${VER}/cargo-deny-${VER}-aarch64-apple-darwin.tar.gz"
+          echo "${EXPECTED}  ${ARCHIVE}" | shasum -a 256 -c -
+          tar -xzf "$ARCHIVE" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/cargo-deny-${VER}-aarch64-apple-darwin" >> "$GITHUB_PATH"
+
+      - name: Install cargo-deny 0.22.3 (SHA-256 verified) on Windows
+        if: matrix.platform == 'windows-latest'
+        shell: pwsh
+        run: |
+          $ver = "0.22.3"
+          $expected = "244ce1116e926a0c16dec32fffcaac92f6580c14768c8609c3be6861291d724c"
+          $tmpDir = Join-Path $env:RUNNER_TEMP "cargo-deny"
+          New-Item -ItemType Directory -Force -Path $tmpDir | Out-Null
+          $archive = Join-Path $tmpDir "cargo-deny.tar.gz"
+          curl.exe -fsSL --retry 3 -o $archive "https://github.com/EmbarkStudios/cargo-deny/releases/download/${ver}/cargo-deny-${ver}-x86_64-pc-windows-msvc.tar.gz"
+          $actual = (Get-FileHash -Algorithm SHA256 $archive).Hash.ToLowerInvariant()
+          if ($actual -ne $expected) { throw "cargo-deny SHA256 mismatch: $actual != $expected" }
+          tar.exe -xzf $archive -C $tmpDir
+          "$tmpDir\cargo-deny-${ver}-x86_64-pc-windows-msvc" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: Run full frontend quality gates (ci + license + tsc + test + build)
         working-directory: ./tablesmith
-        run: npm ci --no-audit --no-fund
+        run: |
+          npm ci --no-audit --no-fund
+          node scripts/check-npm-licenses.mjs
+          npx tsc --noEmit
+          npm test
+          npm run build
 
-      - name: Build Tauri App
-        uses: tauri-apps/tauri-action@v0
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          projectPath: './tablesmith'
-          tagName: ${{ github.ref_name }}
-          releaseName: 'Tablesmith ${{ github.ref_name }}'
-          releaseBody: |
-            表匠 Tablesmith 离线桌面数据转换与可视化工具安装包（内嵌 SIL OFL-1.1 开源中文字体子集）。
+      - name: Run full Rust quality gates (fmt + clippy + test + cargo-deny)
+        working-directory: ./tablesmith/src-tauri
+        run: |
+          cargo fmt --check
+          cargo clippy --all-targets -- -D warnings
+          cargo test --lib
+          cargo deny check licenses bans sources
 
-            ### macOS 首次启动放行指引（Ad-hoc 签名）
-            1. 在「应用程序」目录右键 `Tablesmith.app` → 点击「打开」→ 再次点击「打开」；或
-            2. 终端执行 `xattr -cr /Applications/Tablesmith.app`。
-          releaseDraft: false
-          prerelease: false
-          args: ${{ matrix.args }}
+      - name: Build macOS Apple Silicon DMG (aarch64-apple-darwin only)
+        if: matrix.platform == 'macos-latest'
+        working-directory: ./tablesmith
+        run: |
+          npx tauri build --bundles dmg --target aarch64-apple-darwin
+          mkdir -p ../stage-bundles
+          find src-tauri/target/aarch64-apple-darwin/release/bundle/dmg -maxdepth 1 -name "*.dmg" -exec cp {} ../stage-bundles/ \;
 
-      - name: Package Windows Portable ZIP & SHA256SUMS
+      - name: Build Windows x64 NSIS + MSI + Portable ZIP
         if: matrix.platform == 'windows-latest'
         shell: pwsh
         run: |
           $ver = (Get-Content tablesmith/package.json -Raw | ConvertFrom-Json).version
-          $outDir = "release-artifacts"
-          New-Item -ItemType Directory -Force -Path $outDir | Out-Null
-          $portableDir = "$outDir/Tablesmith_${ver}_x64-portable"
-          New-Item -ItemType Directory -Force -Path "$portableDir/resources/fonts" | Out-Null
-          Copy-Item "tablesmith/src-tauri/target/release/tablesmith.exe" "$portableDir/tablesmith.exe"
-          Copy-Item "tablesmith/src-tauri/resources/fonts/*" "$portableDir/resources/fonts/"
-          Compress-Archive -Path "$portableDir/*" -DestinationPath "$outDir/Tablesmith_${ver}_x64-portable.zip" -Force
-          Get-ChildItem -Path "tablesmith/src-tauri/target/release/bundle" -Recurse -Include *.exe,*.msi -ErrorAction SilentlyContinue |
-            Copy-Item -Destination $outDir
-          Get-ChildItem -Path $outDir -File | Sort-Object Name | ForEach-Object {
-            $h = (Get-FileHash -Algorithm SHA256 -Path $_.FullName).Hash.ToLowerInvariant()
-            "$h  $($_.Name)"
-          } | Set-Content -Encoding utf8NoBOM "$outDir/SHA256SUMS.txt"
+          $stageDir = "stage-bundles"
+          New-Item -ItemType Directory -Force -Path $stageDir | Out-Null
 
-      - name: Upload portable & checksums
-        if: matrix.platform == 'windows-latest'
-        uses: actions/upload-artifact@v4
+          Push-Location tablesmith
+          npx tauri build --no-bundle
+          Pop-Location
+
+          $portableWork = Join-Path $env:RUNNER_TEMP "Tablesmith_${ver}_x64-portable"
+          New-Item -ItemType Directory -Force -Path "$portableWork/resources/fonts" | Out-Null
+          Copy-Item "tablesmith/src-tauri/target/release/tablesmith.exe" "$portableWork/tablesmith.exe"
+          Copy-Item "tablesmith/src-tauri/resources/fonts/*" "$portableWork/resources/fonts/"
+          Compress-Archive -Path "$portableWork/*" -DestinationPath "$stageDir/Tablesmith_${ver}_x64-portable.zip" -CompressionLevel Optimal -Force
+
+          Push-Location tablesmith
+          npx tauri bundle --bundles nsis,msi
+          Pop-Location
+
+          Get-ChildItem -Path "tablesmith/src-tauri/target/release/bundle/nsis" -Filter "*.exe" | Copy-Item -Destination $stageDir
+          Get-ChildItem -Path "tablesmith/src-tauri/target/release/bundle/msi" -Filter "*.msi" | Copy-Item -Destination $stageDir
+
+      - name: Upload platform bundles for release assembly
+        uses: actions/upload-artifact@v7
         with:
-          name: windows-portable-and-checksums
-          path: |
-            release-artifacts/*.zip
-            release-artifacts/SHA256SUMS.txt
+          name: ${{ matrix.artifact_name }}
+          path: stage-bundles/*
+          if-no-files-found: error
+
+  publish-draft-release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository (for bundled font license files)
+        uses: actions/checkout@v7
+
+      - name: Download macOS Apple Silicon bundle
+        uses: actions/download-artifact@v7
+        with:
+          name: bundles-macos-aarch64
+          path: release-assets
+
+      - name: Download Windows x64 bundles (NSIS + MSI + Portable ZIP)
+        uses: actions/download-artifact@v7
+        with:
+          name: bundles-windows-x64
+          path: release-assets
+
+      - name: Attach font license files & generate unified SHA256SUMS.txt
+        run: |
+          cp tablesmith/src-tauri/resources/fonts/LICENSE-*.txt release-assets/
+          cd release-assets
+          sha256sum $(ls -1 | sort) > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Upload unified release bundle artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: tablesmith-release-bundle-all
+          path: release-assets/*
+          if-no-files-found: error
+
+      - name: Create or update Draft GitHub Release (releaseDraft = true)
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          cat <<'EOF' > release-notes.md
+          表匠（Tablesmith）纯本地离线桌面数据转换、分析与矢量报告工作台安装包（内嵌完整版 SIL OFL-1.1 开源中英文字体与许可证原文）。
+
+          ### 支持平台
+          - **Windows 10 (1809+) / Windows 11 x64**：NSIS 安装包（`.exe`）、企业级 MSI 安装包（`.msi`）、免安装便携压缩包（`-portable.zip`）
+          - **macOS 13.3+（仅 Apple Silicon `aarch64-apple-darwin`，M1 及以上）**：磁盘映像（`.dmg`）
+
+          ### 安装包 SHA-256 完整性校验
+          下载安装包与同目录下的 `SHA256SUMS.txt` 后，请在安装前核对哈希值：
+          - **Windows（PowerShell 7）**：`Get-FileHash -Algorithm SHA256 .\Tablesmith_*.exe`
+          - **macOS（终端）**：`shasum -a 256 -c SHA256SUMS.txt --ignore-missing`
+
+          ### Windows SmartScreen 首次启动放行步骤（未代码签名）
+          本版本未附加商业 Authenticode 代码签名证书，Windows Defender SmartScreen 首次运行安装程序或主程序时会弹出蓝色提示框：
+          1. 先按上方步骤核对文件 SHA-256 与官方 Release 的 `SHA256SUMS.txt` 完全一致；
+          2. 在「Windows 已保护你的电脑」窗口点击 **「更多信息」**；
+          3. 点击底部出现的 **「仍要运行」** 即可正常安装或启动。
+
+          ### macOS（Apple Silicon）首次启动放行指引（Ad-hoc 签名）
+          1. 将 `Tablesmith.app` 拖入「应用程序」目录后，按住 `Control` 键（或右键）点击 `Tablesmith.app` → 选择「打开」→ 在弹窗中再次点击「打开」；或
+          2. 在终端执行：`xattr -cr /Applications/Tablesmith.app`。
+          EOF
+
+          # releaseDraft: true — always create/keep as draft (--draft) for human review before publishing
+          if gh release view "$TAG_NAME" >/dev/null 2>&1; then
+            gh release upload "$TAG_NAME" release-assets/* --clobber
+            gh release edit "$TAG_NAME" --draft --title "Tablesmith $TAG_NAME" --notes-file release-notes.md
+          else
+            gh release create "$TAG_NAME" release-assets/* --draft --title "Tablesmith $TAG_NAME" --notes-file release-notes.md
+          fi

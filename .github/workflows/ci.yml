@@ -9,52 +9,129 @@ jobs:
   version-encoding-security:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
-      - name: Verify tri-manifest version alignment (1.0.0) & UTF-8 no-BOM + LF
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: tablesmith/.nvmrc
+
+      - name: Verify manifest alignment, forbidden packages & UTF-8 no-BOM + LF
         run: |
           python3 - <<'PY'
-          import json, pathlib, re, sys
+          import json, pathlib, re
+
           root = pathlib.Path("tablesmith")
-          pkg = json.loads((root / "package.json").read_text("utf-8"))["version"]
+          pkg_data = json.loads((root / "package.json").read_text("utf-8"))
+          pkg = pkg_data["version"]
           conf = json.loads((root / "src-tauri" / "tauri.conf.json").read_text("utf-8"))["version"]
-          cargo = re.search(r'^version\s*=\s*"([^"]+)"', (root / "src-tauri" / "Cargo.toml").read_text("utf-8"), re.M).group(1)
+          cargo_text = (root / "src-tauri" / "Cargo.toml").read_text("utf-8")
+          cargo = re.search(r'^version\s*=\s*"([^"]+)"', cargo_text, re.M).group(1)
           assert pkg == conf == cargo, f"Version mismatch: package.json={pkg}, tauri.conf.json={conf}, Cargo.toml={cargo}"
           print(f"All three manifests aligned at version {pkg}")
 
-          forbidden_pkg = {"jspdf", "html2canvas", "echarts-for-react", "papaparse", "fast-xml-parser", "js-yaml", "@tauri-apps/plugin-shell"}
-          all_deps = set(json.loads((root / "package.json").read_text("utf-8")).get("dependencies", {})) | set(json.loads((root / "package.json").read_text("utf-8")).get("devDependencies", {}))
-          leaked = forbidden_pkg & all_deps
-          assert not leaked, f"Forbidden legacy packages present: {leaked}"
+          tc_text = pathlib.Path("rust-toolchain.toml").read_text("utf-8")
+          tc_ver = re.search(r'^channel\s*=\s*"(\d+\.\d+)\.\d+"', tc_text, re.M).group(1)
+          msrv = re.search(r'^rust-version\s*=\s*"([^"]+)"', cargo_text, re.M).group(1)
+          assert tc_ver == msrv, f"rust-toolchain channel major.minor ({tc_ver}) != Cargo.toml rust-version ({msrv})"
 
-          exts = {".ts", ".tsx", ".js", ".cjs", ".css", ".rs", ".toml", ".json", ".yml", ".yaml", ".md"}
+          forbidden_pkg = {
+              "jspdf",
+              "html2canvas",
+              "echarts-for-react",
+              "papaparse",
+              "fast-xml-parser",
+              "js-yaml",
+              "autoprefixer",
+              "postcss",
+          }
+          all_deps = set(pkg_data.get("dependencies", {})) | set(pkg_data.get("devDependencies", {}))
+          leaked = (forbidden_pkg & all_deps) | {p for p in all_deps if p.startswith("@tauri-apps/plugin-")}
+          assert not leaked, f"Forbidden packages present in package.json: {leaked}"
+
+          exts = {
+              ".ts", ".tsx", ".js", ".cjs", ".mjs", ".css", ".html",
+              ".rs", ".toml", ".json", ".yml", ".yaml", ".md", ".py",
+          }
+          skip_dirs = {"node_modules", "dist", "target", "gen", ".git", ".codex"}
+          scan_roots = [
+              root / "src",
+              root / "src-tauri",
+              root / "docs",
+              root / "scripts",
+              pathlib.Path("tools"),
+              pathlib.Path(".github"),
+          ]
+          standalone_files = [
+              pathlib.Path("AGENTS.md"),
+              pathlib.Path("GEMINI.md"),
+              pathlib.Path("rust-toolchain.toml"),
+              pathlib.Path(".gitignore"),
+              root / "README.md",
+              root / "package.json",
+              root / "package-lock.json",
+              root / "tsconfig.json",
+              root / "vite.config.ts",
+              root / "index.html",
+              root / ".nvmrc",
+          ]
+
+          checked = 0
           bad = []
-          for base in [root / "src", root / "src-tauri" / "src", pathlib.Path(".github")]:
+
+          def check_file(p: pathlib.Path):
+              global checked
+              raw = p.read_bytes()
+              checked += 1
+              if raw.startswith(b"\xef\xbb\xbf"):
+                  bad.append(f"BOM: {p}")
+              if b"\r\n" in raw:
+                  bad.append(f"CRLF: {p}")
+              try:
+                  raw.decode("utf-8")
+              except UnicodeDecodeError as exc:
+                  bad.append(f"Non-UTF8: {p} ({exc})")
+
+          for sf in standalone_files:
+              if sf.is_file():
+                  check_file(sf)
+
+          for base in scan_roots:
               if not base.exists():
                   continue
               for p in base.rglob("*"):
-                  if p.is_file() and p.suffix in exts:
-                      raw = p.read_bytes()
-                      if raw.startswith(b"\xef\xbb\xbf"):
-                          bad.append(f"BOM: {p}")
-                      if b"\r\n" in raw:
-                          bad.append(f"CRLF: {p}")
-          assert not bad, "Encoding/newline violations:\n" + "\n".join(bad[:20])
-          print("UTF-8 no-BOM & LF verified across source trees")
+                  if any(part in skip_dirs for part in p.parts):
+                      continue
+                  if p.is_file() and (p.suffix in exts or p.name.startswith("LICENSE")):
+                      check_file(p)
+
+          assert not bad, "Encoding/newline violations:\n" + "\n".join(bad[:30])
+          print(f"UTF-8 no-BOM & LF verified across {checked} files (including docs, tools, scripts)")
           PY
 
-      - name: Secret scan (Gitleaks)
-        uses: gitleaks/gitleaks-action@v2
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Verify frontend npm license allowlist & version pinning
+        run: node tablesmith/scripts/check-npm-licenses.mjs
+
+      - name: Secret scan (Gitleaks 8.30.1 official binary + SHA-256 check)
+        run: |
+          GITLEAKS_VER="8.30.1"
+          GITLEAKS_SHA256="551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
+          ARCHIVE="/tmp/gitleaks_${GITLEAKS_VER}_linux_x64.tar.gz"
+          curl -fsSL --retry 3 -o "$ARCHIVE" "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VER}/gitleaks_${GITLEAKS_VER}_linux_x64.tar.gz"
+          echo "${GITLEAKS_SHA256}  ${ARCHIVE}" | sha256sum -c -
+          tar -xzf "$ARCHIVE" -C /tmp gitleaks
+          /tmp/gitleaks version
+          /tmp/gitleaks dir . --redact=100 --no-banner
+          /tmp/gitleaks git . --redact=100 --no-banner
 
   frontend-check:
     runs-on: ubuntu-latest
+    env:
+      PUPPETEER_SKIP_DOWNLOAD: "true"
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version-file: tablesmith/.nvmrc
           cache: npm
@@ -62,21 +139,112 @@ jobs:
       - working-directory: tablesmith
         run: |
           npm ci --no-audit --no-fund
+          node scripts/check-npm-licenses.mjs
           npx tsc --noEmit
           npm test
           npm run build
 
-  rust-check:
+  rust-check-windows:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy
+      - uses: actions/checkout@v7
+
+      - name: Activate pinned Rust toolchain from rust-toolchain.toml
+        shell: pwsh
+        run: |
+          rustup show active-toolchain
+          rustc --version
+          cargo fmt --version
+          cargo clippy --version
+
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: tablesmith/src-tauri
-      - working-directory: tablesmith/src-tauri
+
+      - name: Install cargo-deny 0.22.3 (SHA-256 verified)
+        shell: pwsh
         run: |
+          $ver = "0.22.3"
+          $expected = "244ce1116e926a0c16dec32fffcaac92f6580c14768c8609c3be6861291d724c"
+          $tmpDir = Join-Path $env:RUNNER_TEMP "cargo-deny"
+          New-Item -ItemType Directory -Force -Path $tmpDir | Out-Null
+          $archive = Join-Path $tmpDir "cargo-deny.tar.gz"
+          curl.exe -fsSL --retry 3 -o $archive "https://github.com/EmbarkStudios/cargo-deny/releases/download/${ver}/cargo-deny-${ver}-x86_64-pc-windows-msvc.tar.gz"
+          $actual = (Get-FileHash -Algorithm SHA256 $archive).Hash.ToLowerInvariant()
+          if ($actual -ne $expected) { throw "cargo-deny SHA256 mismatch: $actual != $expected" }
+          tar.exe -xzf $archive -C $tmpDir
+          "$tmpDir\cargo-deny-${ver}-x86_64-pc-windows-msvc" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: Rust format, clippy, unit/integration tests & cargo-deny gates
+        working-directory: tablesmith/src-tauri
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "../dist" | Out-Null
+          cargo fmt --check
           cargo clippy --all-targets -- -D warnings
           cargo test --lib
+          python -I ../scripts/check-raw-value-guard.py
+          cargo deny check licenses bans sources
+
+  macos-apple-silicon-check:
+    runs-on: macos-latest
+    env:
+      PUPPETEER_SKIP_DOWNLOAD: "true"
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Verify Apple Silicon (arm64) runner
+        run: |
+          ARCH="$(uname -m)"
+          echo "Runner architecture: $ARCH"
+          test "$ARCH" = "arm64"
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: tablesmith/.nvmrc
+          cache: npm
+          cache-dependency-path: tablesmith/package-lock.json
+
+      - name: Frontend production build on macOS
+        working-directory: tablesmith
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+
+      - name: Activate pinned Rust toolchain from rust-toolchain.toml
+        run: |
+          rustup show active-toolchain
+          rustc --version
+          cargo fmt --version
+          cargo clippy --version
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: tablesmith/src-tauri
+
+      - name: Install cargo-deny 0.22.3 (SHA-256 verified)
+        run: |
+          VER="0.22.3"
+          EXPECTED="be9bf38764d7b87998a27cd1897e507161bd6ac18fca12609cb292b6853ba4c9"
+          ARCHIVE="$RUNNER_TEMP/cargo-deny.tar.gz"
+          curl -fsSL --retry 3 -o "$ARCHIVE" "https://github.com/EmbarkStudios/cargo-deny/releases/download/${VER}/cargo-deny-${VER}-aarch64-apple-darwin.tar.gz"
+          echo "${EXPECTED}  ${ARCHIVE}" | shasum -a 256 -c -
+          tar -xzf "$ARCHIVE" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/cargo-deny-${VER}-aarch64-apple-darwin" >> "$GITHUB_PATH"
+
+      - name: macOS arm64 Rust format, clippy, unit/integration tests & cargo-deny gates
+        working-directory: tablesmith/src-tauri
+        run: |
+          cargo fmt --check
+          cargo clippy --all-targets -- -D warnings
+          cargo test --lib
+          cargo deny check licenses bans sources
+
+      - name: Build & measure macOS Apple Silicon DMG (aarch64-apple-darwin)
+        working-directory: tablesmith
+        run: |
+          npx tauri build --bundles dmg --target aarch64-apple-darwin
+          for f in src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/*.dmg; do
+            BYTES=$(stat -f "%z" "$f")
+            python3 -c "b=$BYTES; mib=b/(1024*1024); import math; print(f'MACOS_DMG_SIZE: {b} bytes ({mib:.2f} MiB -> x1.15 ceil = {math.ceil(mib*1.15)} MiB)')"
+          done
