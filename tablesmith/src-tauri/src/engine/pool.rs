@@ -736,6 +736,9 @@ pub enum WorkspaceOpenError {
         found_version: i32,
         supported_version: i32,
     },
+    /// (c2) Underlying DuckDB storage/serialization/WAL format version is incompatible with this binary.
+    /// Handled identically to `NewerSchemaVersion`: refuse to open, never rename or modify any file, prompt upgrade.
+    IncompatibleStorageVersion { detail: String },
     /// Transient or OS-level filesystem permission / disk error (not corruption). Never quarantine.
     Io { message: String },
 }
@@ -746,6 +749,7 @@ impl WorkspaceOpenError {
             Self::Locked { .. } => "WORKSPACE_LOCKED",
             Self::MigrationFailed { .. } => "MIGRATION_FAILED",
             Self::NewerSchemaVersion { .. } => "NEWER_SCHEMA_VERSION",
+            Self::IncompatibleStorageVersion { .. } => "INCOMPATIBLE_STORAGE_VERSION",
             Self::Io { .. } => "WORKSPACE_IO_ERROR",
         }
     }
@@ -768,6 +772,9 @@ impl WorkspaceOpenError {
             } => format!(
                 "当前工作区数据版本（v{found_version}）高于本程序支持的版本（v{supported_version}）。为保护已有数据，程序未修改任何文件，请升级表匠（Tablesmith）至最新版本后再打开。"
             ),
+            Self::IncompatibleStorageVersion { detail } => format!(
+                "当前工作区数据库由更高或不兼容的 DuckDB 存储格式版本创建，本程序无法直接打开。为保护已有数据，程序未重命名或修改任何文件，请升级表匠（Tablesmith）至最新版本后再打开。\n\n底层详情：{detail}"
+            ),
             Self::Io { message } => message.clone(),
         }
     }
@@ -775,9 +782,9 @@ impl WorkspaceOpenError {
     pub fn into_app_error(self) -> AppError {
         match &self {
             Self::Locked { .. } => AppError::file_locked(self.user_message()),
-            Self::MigrationFailed { .. } | Self::NewerSchemaVersion { .. } => {
-                AppError::db(self.user_message())
-            }
+            Self::MigrationFailed { .. }
+            | Self::NewerSchemaVersion { .. }
+            | Self::IncompatibleStorageVersion { .. } => AppError::db(self.user_message()),
             Self::Io { .. } => AppError::io(self.user_message()),
         }
     }
@@ -785,14 +792,34 @@ impl WorkspaceOpenError {
 
 enum OpenProbeFailure {
     Locked(String),
+    IncompatibleStorageVersion(String),
     Io(String),
     Corrupt,
 }
 
-fn classify_duckdb_open_error(db_path: &Path, err: &duckdb::Error) -> OpenProbeFailure {
-    let msg_lower = err.to_string().to_lowercase();
+/// Detect DuckDB storage / serialization / WAL format version incompatibility messages
+/// so they are never mistaken for file corruption or quarantined.
+pub fn is_duckdb_storage_version_incompatibility(err_msg: &str) -> bool {
+    let lower = err_msg.to_ascii_lowercase();
+    lower.contains("trying to read a database file with storage version number")
+        || lower.contains("but we can only read storage versions")
+        || lower.contains("unsupported storage version")
+        || lower.contains("deprecated serialization version")
+        || lower.contains("invalid storage version")
+        || lower.contains("failed to read wal of version")
+        || lower.contains("duckdb's compiled vector size is")
+}
 
-    // 1. Explicit DuckDB / OS lock contention phrases
+fn classify_duckdb_open_error(db_path: &Path, err: &duckdb::Error) -> OpenProbeFailure {
+    let err_str = err.to_string();
+    let msg_lower = err_str.to_lowercase();
+
+    // 1. Explicit DuckDB storage / serialization / WAL version incompatibility -> refuse untouched & prompt upgrade
+    if is_duckdb_storage_version_incompatibility(&err_str) {
+        return OpenProbeFailure::IncompatibleStorageVersion(err_str);
+    }
+
+    // 2. Explicit DuckDB / OS lock contention phrases
     if msg_lower.contains("could not set lock")
         || msg_lower.contains("conflicting lock")
         || msg_lower.contains("database is locked")
@@ -939,6 +966,9 @@ impl DbPool {
             Err(err) => match classify_duckdb_open_error(&db_path, &err) {
                 OpenProbeFailure::Locked(message) => {
                     return Err(WorkspaceOpenError::Locked { message });
+                }
+                OpenProbeFailure::IncompatibleStorageVersion(detail) => {
+                    return Err(WorkspaceOpenError::IncompatibleStorageVersion { detail });
                 }
                 OpenProbeFailure::Io(message) => {
                     return Err(WorkspaceOpenError::Io { message });
@@ -1569,5 +1599,133 @@ mod tests {
         assert_eq!(quarantined, 1);
         drop(recovered_pool);
         let _ = fs::remove_dir_all(&dir_d);
+    }
+
+    /// Recomputes DuckDB's 8-byte block checksum (`duckdb/src/common/checksum.cpp`) over a 4096-byte file header block.
+    fn recompute_duckdb_header_block_checksum(block: &mut [u8]) {
+        assert_eq!(block.len(), 4096);
+        let mut result: u64 = 5381;
+        for chunk in block[8..4096].as_chunks::<8>().0 {
+            let word = u64::from_le_bytes(*chunk);
+            result ^= word.wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        }
+        block[0..8].copy_from_slice(&result.to_le_bytes());
+    }
+
+    #[test]
+    fn duckdb_incompatible_storage_version_refuses_open_without_touching_files() {
+        // 1. Unit-check classifier patterns vs genuine corruption messages
+        assert!(is_duckdb_storage_version_incompatibility(
+            "IO Error: Trying to read a database file with storage version number 9999, but we can only read storage versions between 64 and 69."
+        ));
+        assert!(is_duckdb_storage_version_incompatibility(
+            "Invalid Input Error: Unsupported Storage Version '2000' in the database header!"
+        ));
+        assert!(is_duckdb_storage_version_incompatibility(
+            "Invalid Input Error: Deprecated Serialization Version '99' is not found!"
+        ));
+        assert!(is_duckdb_storage_version_incompatibility(
+            "IO Error: Failed to read WAL of version 99 - can only read version 1, 2 and 3 (encrypted)"
+        ));
+        assert!(!is_duckdb_storage_version_incompatibility(
+            "IO Error: The file \"workspace.duckdb\" exists, but it is not a valid DuckDB database file!"
+        ));
+        assert!(!is_duckdb_storage_version_incompatibility(
+            "Corrupt database file: checksum mismatch in block"
+        ));
+
+        // 2. End-to-end test A: real `.duckdb` file with MainHeader `version_number` bumped to 9999
+        let dir_m = std::env::temp_dir().join(format!(
+            "ts-storage-ver-main-{}",
+            crate::security::new_hex_id()
+        ));
+        {
+            let pool = DbPool::open_with_migrations(dir_m.clone(), 1, &[]).expect("create db");
+            drop(pool);
+        }
+        let db_file_m = dir_m.join("workspace.duckdb");
+        let wal_file_m = dir_m.join("workspace.duckdb.wal");
+        let mut raw_m = fs::read(&db_file_m).expect("read db_file_m");
+        assert!(raw_m.len() >= 12_288 && &raw_m[8..12] == b"DUCK");
+        raw_m[12..20].copy_from_slice(&9999_u64.to_le_bytes());
+        recompute_duckdb_header_block_checksum(&mut raw_m[0..4096]);
+        fs::write(&db_file_m, &raw_m).expect("write patched MainHeader db");
+        let wal_sentinel = b"KEEP_WAL_UNTOUCHED";
+        fs::write(&wal_file_m, wal_sentinel).expect("write wal sentinel");
+
+        let res_m = DbPool::open_classified(dir_m.clone());
+        match res_m {
+            Err(err @ WorkspaceOpenError::IncompatibleStorageVersion { .. }) => {
+                let msg = err.user_message();
+                assert!(
+                    msg.contains("升级") && msg.contains("未重命名或修改任何文件"),
+                    "unexpected user message: {msg}"
+                );
+            }
+            other => panic!(
+                "expected IncompatibleStorageVersion for MainHeader 9999, got {:?}",
+                other.err()
+            ),
+        }
+        // Files must remain untouched byte-for-byte with zero `.corrupt.*` or `.bak-*` files
+        assert_eq!(fs::read(&db_file_m).expect("db intact"), raw_m);
+        assert_eq!(fs::read(&wal_file_m).expect("wal intact"), wal_sentinel);
+        let extra_m = fs::read_dir(&dir_m)
+            .expect("read_dir")
+            .filter_map(Result::ok)
+            .filter(|e| {
+                let n = e.file_name().to_string_lossy().into_owned();
+                n.contains("corrupt") || n.contains(".bak-")
+            })
+            .count();
+        assert_eq!(extra_m, 0);
+        let _ = fs::remove_dir_all(&dir_m);
+
+        // 3. End-to-end test B: DuckDB 2.0+ layout (`MainHeader.version_number == 999` DEPRECATED,
+        //    `DatabaseHeader.storage_compatibility` in blocks 1 & 2 bumped to future version 2000)
+        let dir_dh = std::env::temp_dir().join(format!(
+            "ts-storage-ver-dbh-{}",
+            crate::security::new_hex_id()
+        ));
+        {
+            let pool = DbPool::open_with_migrations(dir_dh.clone(), 1, &[]).expect("create db");
+            drop(pool);
+        }
+        let db_file_dh = dir_dh.join("workspace.duckdb");
+        let mut raw_dh = fs::read(&db_file_dh).expect("read db_file_dh");
+        // Verify DuckDB 2.0 wrote 999 (`StorageVersion::DEPRECATED`) in MainHeader[12..20]
+        assert_eq!(
+            u64::from_le_bytes(raw_dh[12..20].try_into().expect("ver")),
+            999
+        );
+        // DatabaseHeader layout after 8-byte block checksum:
+        // iteration(8) + meta_block(8) + free_list(8) + block_count(8) + block_alloc_size(8) + vector_size(8) = 48 bytes -> storage_compatibility at +56
+        for block_start in [4096usize, 8192usize] {
+            let ver_off = block_start + 8 + 48;
+            raw_dh[ver_off..ver_off + 8].copy_from_slice(&2000_u64.to_le_bytes());
+            recompute_duckdb_header_block_checksum(&mut raw_dh[block_start..block_start + 4096]);
+        }
+        fs::write(&db_file_dh, &raw_dh).expect("write patched DatabaseHeader db");
+
+        let res_dh = DbPool::open_classified(dir_dh.clone());
+        assert!(
+            matches!(
+                res_dh,
+                Err(WorkspaceOpenError::IncompatibleStorageVersion { .. })
+            ),
+            "expected IncompatibleStorageVersion for DatabaseHeader 2000, got {:?}",
+            res_dh.err()
+        );
+        assert_eq!(fs::read(&db_file_dh).expect("db intact"), raw_dh);
+        let extra_dh = fs::read_dir(&dir_dh)
+            .expect("read_dir")
+            .filter_map(Result::ok)
+            .filter(|e| {
+                let n = e.file_name().to_string_lossy().into_owned();
+                n.contains("corrupt") || n.contains(".bak-")
+            })
+            .count();
+        assert_eq!(extra_dh, 0);
+        let _ = fs::remove_dir_all(&dir_dh);
     }
 }
