@@ -45,9 +45,17 @@ import type {
   ReportBlock,
   ReportChartSource,
   ReportDocumentSpec,
+  ReportFontFamily,
   ReportKpiItem,
   SheetMeta,
 } from '../types';
+
+const PREVIEW_FONT_STACKS: Record<ReportFontFamily, string> = {
+  sans: "'Inter', 'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif",
+  serif: "'Source Serif 4', 'Noto Serif SC', 'Songti SC', 'STSong', 'SimSun', Georgia, serif",
+};
+
+const PREVIEW_MONO_STACK = "'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
 
 function joinPath(dir: string, fileName: string): string {
   const clean = dir.replace(/[/\\]+$/, '');
@@ -66,9 +74,10 @@ function renderInlineSpans(spans: InlineSpan[]): React.ReactNode {
 /** Controlled ECharts preview card inside A4 paper (zero dangerouslySetInnerHTML). */
 const ReportChartPreview: React.FC<{
   title: string;
+  headingFontStack: string;
   source?: ReportChartSource;
   onPayloadReady?: (payload: ChartSeriesPayload) => void;
-}> = ({ title, source, onPayloadReady }) => {
+}> = ({ title, headingFontStack, source, onPayloadReady }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const instanceRef = useRef<echarts.ECharts | null>(null);
   const [payload, setPayload] = useState<ChartSeriesPayload | null>(null);
@@ -129,7 +138,11 @@ const ReportChartPreview: React.FC<{
 
   return (
     <div className="space-y-1.5">
-      {title && <h3 className="text-sm font-semibold text-slate-900">{title}</h3>}
+      {title && (
+        <h3 className="text-sm font-semibold text-slate-900" style={{ fontFamily: headingFontStack }}>
+          {title}
+        </h3>
+      )}
       <div className="w-full h-56 rounded border border-slate-200 bg-white p-1">
         <div ref={containerRef} className="w-full h-full" />
       </div>
@@ -140,13 +153,14 @@ const ReportChartPreview: React.FC<{
 /** Live summary table preview block on A4 paper. */
 const ReportSummaryTablePreview: React.FC<{
   title: string;
+  headingFontStack: string;
   sheetMeta?: SheetMeta;
   sheetId: string;
   useWorkingSteps?: boolean;
   cols: string[];
   maxRows: number;
   valueMode: 'excel' | 'raw';
-}> = ({ title, sheetMeta, sheetId, useWorkingSteps, cols, maxRows, valueMode }) => {
+}> = ({ title, headingFontStack, sheetMeta, sheetId, useWorkingSteps, cols, maxRows, valueMode }) => {
   const [rows, setRows] = useState<PageRow[]>([]);
 
   useEffect(() => {
@@ -179,7 +193,11 @@ const ReportSummaryTablePreview: React.FC<{
 
   return (
     <div className="space-y-1.5">
-      {title && <h3 className="text-sm font-semibold text-slate-900">{title}</h3>}
+      {title && (
+        <h3 className="text-sm font-semibold text-slate-900" style={{ fontFamily: headingFontStack }}>
+          {title}
+        </h3>
+      )}
       <div className="overflow-x-auto border border-slate-300 rounded">
         <table className="w-full text-[11px] border-collapse text-slate-900">
           <thead>
@@ -202,6 +220,11 @@ const ReportSummaryTablePreview: React.FC<{
                   return (
                     <td
                       key={ci}
+                      style={
+                        sheetMeta?.columnProfiles[ci] === 'number'
+                          ? { fontFamily: PREVIEW_MONO_STACK }
+                          : undefined
+                      }
                       className={`px-2 py-1 border-r border-slate-200 last:border-r-0 ${
                         sheetMeta?.columnProfiles[ci] === 'number' ? 'text-right tabular-nums' : ''
                       }`}
@@ -303,6 +326,8 @@ const ReportView: React.FC = () => {
   const [orientation, setOrientation] = useState<'portrait' | 'landscape'>('portrait');
   const [headerText, setHeaderText] = useState('表匠 Tablesmith · 本地数据分析报告');
   const [showPageNumbers, setShowPageNumbers] = useState(true);
+  const [headingFont, setHeadingFont] = useState<ReportFontFamily>('sans');
+  const [bodyFont, setBodyFont] = useState<ReportFontFamily>('sans');
   const [blocks, setBlocks] = useState<ReportBlock[]>([]);
   const [selectedBlockId, setSelectedBlockId] = useState<string | null>(null);
   const [kpiResults, setKpiResults] = useState<Record<string, KpiMetricResult>>({});
@@ -377,6 +402,10 @@ const ReportView: React.FC = () => {
           xLabelRotate: 0,
           isDark: false,
           forStaticExport: true,
+          fontFamily:
+            bodyFont === 'serif'
+              ? 'Source Serif 4, Noto Serif SC, serif'
+              : 'Inter, Noto Sans SC, sans-serif',
         });
         const svgContent = renderOptionToSvgString(opt, 820, 360);
         compiledBlocks.push({ ...blk, svgContent });
@@ -389,9 +418,11 @@ const ReportView: React.FC = () => {
       orientation,
       headerText: headerText.trim() || undefined,
       showPageNumbers,
+      headingFont,
+      bodyFont,
       blocks: compiledBlocks,
     };
-  }, [blocks, headerText, orientation, showPageNumbers]);
+  }, [blocks, bodyFont, headerText, headingFont, orientation, showPageNumbers]);
 
   const handleExportPdf = useCallback(
     async (printPreview: boolean) => {
@@ -615,6 +646,32 @@ const ReportView: React.FC = () => {
               />
               <span>页脚显示「第 X 页 / 共 Y 页」</span>
             </label>
+            <div className="grid grid-cols-2 gap-2 pt-1">
+              <label className="space-y-1 block">
+                <span className="text-slate-600 dark:text-slate-300 font-medium">标题字体</span>
+                <select
+                  aria-label="标题字体"
+                  value={headingFont}
+                  onChange={(e) => setHeadingFont(e.target.value as ReportFontFamily)}
+                  className="w-full px-2 py-1.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#111827]"
+                >
+                  <option value="sans">黑体（思源黑体 + Inter）</option>
+                  <option value="serif">宋体（思源宋体 + Source Serif 4）</option>
+                </select>
+              </label>
+              <label className="space-y-1 block">
+                <span className="text-slate-600 dark:text-slate-300 font-medium">正文字体</span>
+                <select
+                  aria-label="正文字体"
+                  value={bodyFont}
+                  onChange={(e) => setBodyFont(e.target.value as ReportFontFamily)}
+                  className="w-full px-2 py-1.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#111827]"
+                >
+                  <option value="sans">黑体（思源黑体 + Inter）</option>
+                  <option value="serif">宋体（思源宋体 + Source Serif 4）</option>
+                </select>
+              </label>
+            </div>
           </div>
 
           {/* Add block palette */}
@@ -901,6 +958,9 @@ const ReportView: React.FC = () => {
         <div className="flex-1 overflow-y-auto p-6 bg-slate-200/75 dark:bg-[#0b0f19] flex justify-center">
           <article
             id="report-paper"
+            data-heading-font={headingFont}
+            data-body-font={bodyFont}
+            style={{ fontFamily: PREVIEW_FONT_STACKS[bodyFont] }}
             className={`bg-white text-slate-900 shadow-xl border border-slate-300 dark:border-slate-700 p-10 space-y-6 h-fit ${
               orientation === 'portrait' ? 'w-[794px] min-h-[1123px]' : 'w-[1040px] min-h-[736px]'
             }`}
@@ -916,7 +976,10 @@ const ReportView: React.FC = () => {
               if (blk.type === 'header') {
                 return (
                   <div key={blk.id} className="space-y-1.5">
-                    <h1 className="text-2xl font-bold text-slate-900 tracking-tight">
+                    <h1
+                      className="text-2xl font-bold text-slate-900 tracking-tight"
+                      style={{ fontFamily: PREVIEW_FONT_STACKS[headingFont] }}
+                    >
                       {blk.title}
                     </h1>
                     {blk.subtitle && <p className="text-sm text-slate-600">{blk.subtitle}</p>}
@@ -946,7 +1009,10 @@ const ReportView: React.FC = () => {
                           className="rounded-lg border border-slate-200 bg-slate-50 px-4 py-3"
                         >
                           <div className="text-xs text-slate-500">{item.label}</div>
-                          <div className="mt-1 text-xl font-bold text-slate-900 tabular-nums">
+                          <div
+                            className="mt-1 text-xl font-bold text-slate-900 tabular-nums"
+                            style={{ fontFamily: PREVIEW_MONO_STACK }}
+                          >
                             {res ? res.display : '…'}
                           </div>
                         </div>
@@ -961,6 +1027,7 @@ const ReportView: React.FC = () => {
                   <ReportChartPreview
                     key={blk.id}
                     title={blk.title}
+                    headingFontStack={PREVIEW_FONT_STACKS[headingFont]}
                     source={blk.chartSource}
                     onPayloadReady={(p) => chartPayloadCacheRef.current.set(blk.id, p)}
                   />
@@ -972,6 +1039,7 @@ const ReportView: React.FC = () => {
                   <ReportSummaryTablePreview
                     key={blk.id}
                     title={blk.title}
+                    headingFontStack={PREVIEW_FONT_STACKS[headingFont]}
                     sheetMeta={sheetById.get(blk.sheetId)}
                     sheetId={blk.sheetId}
                     useWorkingSteps={blk.useWorkingSteps}
@@ -986,7 +1054,14 @@ const ReportView: React.FC = () => {
                 const nodes = parseSafeMarkdown(blk.markdown);
                 return (
                   <div key={blk.id} className="space-y-2 text-sm leading-relaxed text-slate-800">
-                    {blk.title && <h3 className="text-sm font-semibold text-slate-900">{blk.title}</h3>}
+                    {blk.title && (
+                      <h3
+                        className="text-sm font-semibold text-slate-900"
+                        style={{ fontFamily: PREVIEW_FONT_STACKS[headingFont] }}
+                      >
+                        {blk.title}
+                      </h3>
+                    )}
                     {nodes.map((node, ni) => {
                       if (node.kind === 'heading') {
                         const cls =
@@ -996,7 +1071,11 @@ const ReportView: React.FC = () => {
                               ? 'text-sm font-semibold text-slate-900'
                               : 'text-xs font-semibold text-slate-800';
                         return (
-                          <div key={ni} className={cls}>
+                          <div
+                            key={ni}
+                            className={cls}
+                            style={{ fontFamily: PREVIEW_FONT_STACKS[headingFont] }}
+                          >
                             {renderInlineSpans(node.spans)}
                           </div>
                         );

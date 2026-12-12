@@ -13,7 +13,9 @@ use typst_kit::fonts::FontStore;
 use typst_pdf::PdfOptions;
 
 use crate::error::{AppError, AppResult};
-use crate::types::{KpiMetricResult, PageOrientation, ReportBlock, ReportDocumentSpec};
+use crate::types::{
+    KpiMetricResult, PageOrientation, ReportBlock, ReportDocumentSpec, ReportFontFamily,
+};
 
 static FONT_STORE: OnceLock<FontStore> = OnceLock::new();
 static TYPST_LIB: OnceLock<LazyHash<Library>> = OnceLock::new();
@@ -23,43 +25,43 @@ pub fn register_bundled_font_dir(dir: PathBuf) {
     let _ = RESOURCE_FONT_DIR.set(dir);
 }
 
-fn find_font_dirs() -> Vec<PathBuf> {
-    let mut dirs = Vec::new();
-    if let Some(d) = RESOURCE_FONT_DIR.get() {
-        if d.is_dir() {
-            dirs.push(d.clone());
-        }
-    }
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(parent) = exe.parent() {
-            for rel in ["resources/fonts", "../resources/fonts"] {
-                let cand = parent.join(rel);
-                if cand.is_dir() {
-                    dirs.push(cand);
-                }
-            }
-        }
+fn resolve_bundled_font_dir() -> Option<PathBuf> {
+    if let Some(d) = RESOURCE_FONT_DIR.get()
+        && d.is_dir()
+    {
+        return Some(d.clone());
     }
     let dev_fonts = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/fonts");
     if dev_fonts.is_dir() {
-        dirs.push(dev_fonts);
+        return Some(dev_fonts);
     }
-    dirs
+    None
 }
 
 fn get_font_store() -> &'static FontStore {
     FONT_STORE.get_or_init(|| {
         let mut store = FontStore::new();
-        // 1. Prioritize bundled SIL OFL-1.1 Noto Sans CJK SC subsets (zero copyright risk)
-        for dir in find_font_dirs() {
+        // Machine-independent font loading: strictly load only bundled SIL OFL-1.1 static fonts
+        // (zero OS system font scan, zero typst-assets embedded fonts, zero heuristic path guessing).
+        if let Some(dir) = resolve_bundled_font_dir() {
             store.extend(typst_kit::fonts::scan(&dir));
         }
-        // 2. Embedded Latin/Math/Mono fonts from typst-assets
-        store.extend(typst_kit::fonts::embedded());
-        // 3. System font fallback for rare CJK glyphs outside the 9,200 subset
-        store.extend(typst_kit::fonts::system());
         store
     })
+}
+
+fn typst_font_chain(family: ReportFontFamily) -> &'static str {
+    match family {
+        ReportFontFamily::Sans => "\"Inter\", \"Noto Sans SC\"",
+        ReportFontFamily::Serif => "\"Source Serif 4\", \"Noto Serif SC\"",
+    }
+}
+
+fn typst_mono_chain(body_family: ReportFontFamily) -> &'static str {
+    match body_family {
+        ReportFontFamily::Sans => "\"JetBrains Mono\", \"Inter\", \"Noto Sans SC\"",
+        ReportFontFamily::Serif => "\"JetBrains Mono\", \"Source Serif 4\", \"Noto Serif SC\"",
+    }
 }
 
 fn get_typst_library() -> &'static LazyHash<Library> {
@@ -83,8 +85,8 @@ fn make_virtual_file_id(vpath: &str) -> Option<FileId> {
 
 impl SandboxedReportWorld {
     pub fn new(typst_markup: String, chart_svgs: HashMap<String, Vec<u8>>) -> Self {
-        let main_id = make_virtual_file_id("/main.typ")
-            .unwrap_or_else(|| Source::detached("").id());
+        let main_id =
+            make_virtual_file_id("/main.typ").unwrap_or_else(|| Source::detached("").id());
         let main_source = Source::new(main_id, typst_markup);
         let mut virtual_files = HashMap::with_capacity(chart_svgs.len());
         for (virtual_path, bytes) in chart_svgs {
@@ -182,8 +184,7 @@ fn strip_paired_tag_ci(input: &str, tag_name: &str) -> String {
         let start = cursor + rel_start;
         let after_name = start + open_pat.len();
         let next_b = lower.as_bytes().get(after_name).copied().unwrap_or(b' ');
-        let is_tag_boundary =
-            next_b.is_ascii_whitespace() || next_b == b'>' || next_b == b'/';
+        let is_tag_boundary = next_b.is_ascii_whitespace() || next_b == b'>' || next_b == b'/';
         if !is_tag_boundary {
             out.push_str(&input[cursor..after_name]);
             cursor = after_name;
@@ -250,28 +251,36 @@ fn strip_dangerous_svg_attributes(svg: &str) -> String {
                 j += 1;
             }
             let has_eq = j < bytes.len() && bytes[j] == b'=';
-            if has_eq && (attr_lower.starts_with("on") || attr_lower == "href" || attr_lower == "xlink:href") {
+            if has_eq
+                && (attr_lower.starts_with("on")
+                    || attr_lower == "href"
+                    || attr_lower == "xlink:href")
+            {
                 j += 1;
                 while j < bytes.len() && bytes[j].is_ascii_whitespace() {
                     j += 1;
                 }
-                let (val_slice, val_end) = if j < bytes.len() && (bytes[j] == b'"' || bytes[j] == b'\'') {
-                    let quote = bytes[j];
-                    let vstart = j + 1;
-                    let mut vend = vstart;
-                    while vend < bytes.len() && bytes[vend] != quote {
-                        vend += 1;
-                    }
-                    let after = if vend < bytes.len() { vend + 1 } else { vend };
-                    (&svg[vstart..vend], after)
-                } else {
-                    let vstart = j;
-                    let mut vend = vstart;
-                    while vend < bytes.len() && !bytes[vend].is_ascii_whitespace() && bytes[vend] != b'>' {
-                        vend += 1;
-                    }
-                    (&svg[vstart..vend], vend)
-                };
+                let (val_slice, val_end) =
+                    if j < bytes.len() && (bytes[j] == b'"' || bytes[j] == b'\'') {
+                        let quote = bytes[j];
+                        let vstart = j + 1;
+                        let mut vend = vstart;
+                        while vend < bytes.len() && bytes[vend] != quote {
+                            vend += 1;
+                        }
+                        let after = if vend < bytes.len() { vend + 1 } else { vend };
+                        (&svg[vstart..vend], after)
+                    } else {
+                        let vstart = j;
+                        let mut vend = vstart;
+                        while vend < bytes.len()
+                            && !bytes[vend].is_ascii_whitespace()
+                            && bytes[vend] != b'>'
+                        {
+                            vend += 1;
+                        }
+                        (&svg[vstart..vend], vend)
+                    };
 
                 let val_trimmed = val_slice.trim().to_ascii_lowercase();
                 let is_forbidden = attr_lower.starts_with("on")
@@ -328,7 +337,9 @@ fn markdown_to_typst(md: &str) -> String {
             out.push_str(&format!("== {}\n", inline_md_to_typst(rest)));
         } else if let Some(rest) = trimmed.strip_prefix("# ") {
             out.push_str(&format!("= {}\n", inline_md_to_typst(rest)));
-        } else if let Some(rest) = trimmed.strip_prefix("- ").or_else(|| trimmed.strip_prefix("* "))
+        } else if let Some(rest) = trimmed
+            .strip_prefix("- ")
+            .or_else(|| trimmed.strip_prefix("* "))
         {
             out.push_str(&format!("- {}\n", inline_md_to_typst(rest)));
         } else if let Some(pos) = trimmed.find(". ") {
@@ -354,11 +365,9 @@ fn strip_html_tags(s: &str) -> String {
             let next_ok = chars
                 .get(i + 1)
                 .is_some_and(|c| *c == '/' || c.is_ascii_alphabetic());
-            if next_ok {
-                if let Some(close) = (i + 1..chars.len()).find(|&k| chars[k] == '>') {
-                    i = close + 1;
-                    continue;
-                }
+            if next_ok && let Some(close) = (i + 1..chars.len()).find(|&k| chars[k] == '>') {
+                i = close + 1;
+                continue;
             }
         }
         out.push(chars[i]);
@@ -381,25 +390,26 @@ fn inline_md_to_typst(line: &str) -> String {
     };
 
     while i < chars.len() {
-        if i + 1 < chars.len() && chars[i] == '*' && chars[i + 1] == '*' {
-            if let Some(rel) = (i + 2..chars.len().saturating_sub(1))
+        if i + 1 < chars.len()
+            && chars[i] == '*'
+            && chars[i + 1] == '*'
+            && let Some(rel) = (i + 2..chars.len().saturating_sub(1))
                 .find(|&k| chars[k] == '*' && chars[k + 1] == '*')
-            {
-                flush(&mut plain, &mut out);
-                let inner: String = chars[i + 2..rel].iter().collect();
-                out.push_str(&format!("#strong[{}]", escape_typst_text(&inner)));
-                i = rel + 2;
-                continue;
-            }
+        {
+            flush(&mut plain, &mut out);
+            let inner: String = chars[i + 2..rel].iter().collect();
+            out.push_str(&format!("#strong[{}]", escape_typst_text(&inner)));
+            i = rel + 2;
+            continue;
         }
-        if chars[i] == '*' {
-            if let Some(rel) = (i + 1..chars.len()).find(|&k| chars[k] == '*') {
-                flush(&mut plain, &mut out);
-                let inner: String = chars[i + 1..rel].iter().collect();
-                out.push_str(&format!("#emph[{}]", escape_typst_text(&inner)));
-                i = rel + 1;
-                continue;
-            }
+        if chars[i] == '*'
+            && let Some(rel) = (i + 1..chars.len()).find(|&k| chars[k] == '*')
+        {
+            flush(&mut plain, &mut out);
+            let inner: String = chars[i + 1..rel].iter().collect();
+            out.push_str(&format!("#emph[{}]", escape_typst_text(&inner)));
+            i = rel + 1;
+            continue;
         }
         plain.push(chars[i]);
         i += 1;
@@ -436,6 +446,10 @@ pub fn compile_report_to_pdf_bytes(
         "none"
     };
 
+    let heading_chain = typst_font_chain(spec.heading_font);
+    let body_chain = typst_font_chain(spec.body_font);
+    let mono_chain = typst_mono_chain(spec.body_font);
+
     let mut typ = String::with_capacity(8192);
     typ.push_str(&format!(
         r##"#set page(
@@ -446,13 +460,16 @@ pub fn compile_report_to_pdf_bytes(
   footer: {footer_expr},
 )
 #set text(
-  font: ("Noto Sans CJK SC", "Noto Sans SC", "Microsoft YaHei", "PingFang SC", "Libertinus Serif"),
+  font: ({body_chain}),
   size: 9.5pt,
   fill: rgb("#0f172a"),
+  fallback: false,
 )
 #set par(leading: 0.65em, spacing: 0.9em)
 #set heading(hanging-indent: 0pt)
+#show heading: set text(font: ({heading_chain}), weight: "bold", fallback: false)
 #show heading: set block(sticky: true, above: 1.1em, below: 0.6em)
+#show raw: set text(font: ({mono_chain}), fallback: false)
 
 "##
     ));
@@ -471,7 +488,7 @@ pub fn compile_report_to_pdf_bytes(
                 ..
             } => {
                 typ.push_str(&format!(
-                    "#block(below: 10pt)[\n  #text(size: 18pt, weight: \"bold\", fill: rgb(\"#0f172a\"))[{}]\n",
+                    "#block(below: 10pt)[\n  #text(font: ({heading_chain}), size: 18pt, weight: \"bold\", fill: rgb(\"#0f172a\"))[{}]\n",
                     escape_typst_text(title)
                 ));
                 if let Some(sub) = subtitle.as_deref().filter(|s| !s.trim().is_empty()) {
@@ -497,7 +514,9 @@ pub fn compile_report_to_pdf_bytes(
                     ));
                 }
                 if show_divider.unwrap_or(true) {
-                    typ.push_str("  #v(5pt)\n  #line(length: 100%, stroke: 0.8pt + rgb(\"#cbd5e1\"))\n");
+                    typ.push_str(
+                        "  #v(5pt)\n  #line(length: 100%, stroke: 0.8pt + rgb(\"#cbd5e1\"))\n",
+                    );
                 }
                 typ.push_str("]\n\n");
             }
@@ -517,7 +536,7 @@ pub fn compile_report_to_pdf_bytes(
                         .map(|r| r.display.as_str())
                         .unwrap_or("—");
                     typ.push_str(&format!(
-                        "    rect(width: 100%, radius: 4pt, fill: rgb(\"#f8fafc\"), stroke: 0.6pt + rgb(\"#cbd5e1\"), inset: 9pt)[\n      #text(size: 8.5pt, fill: rgb(\"#475569\"))[{}]\n      #v(4pt)\n      #text(size: 14pt, weight: \"bold\", fill: rgb(\"#0f172a\"))[{}]\n    ],\n",
+                        "    rect(width: 100%, radius: 4pt, fill: rgb(\"#f8fafc\"), stroke: 0.6pt + rgb(\"#cbd5e1\"), inset: 9pt)[\n      #text(size: 8.5pt, fill: rgb(\"#475569\"))[{}]\n      #v(4pt)\n      #text(font: ({mono_chain}), size: 14pt, weight: \"bold\", fill: rgb(\"#0f172a\"))[{}]\n    ],\n",
                         escape_typst_text(&item.label),
                         escape_typst_text(display)
                     ));
@@ -533,7 +552,7 @@ pub fn compile_report_to_pdf_bytes(
                     typ.push_str("#block(breakable: false, width: 100%, below: 12pt)[\n");
                     if !title.trim().is_empty() {
                         typ.push_str(&format!(
-                            "  #text(size: 11pt, weight: \"semibold\")[{}]\n  #v(4pt)\n",
+                            "  #text(font: ({heading_chain}), size: 11pt, weight: \"bold\")[{}]\n  #v(4pt)\n",
                             escape_typst_text(title)
                         ));
                     }
@@ -568,7 +587,14 @@ pub fn compile_report_to_pdf_bytes(
                 for row in rows {
                     for (ci, _) in headers.iter().enumerate() {
                         let cell = row.get(ci).map(String::as_str).unwrap_or("");
-                        typ.push_str(&format!("  [{}],\n", escape_typst_text(cell)));
+                        if is_num_col.get(ci).copied().unwrap_or(false) {
+                            typ.push_str(&format!(
+                                "  [#text(font: ({mono_chain}))[{}]],\n",
+                                escape_typst_text(cell)
+                            ));
+                        } else {
+                            typ.push_str(&format!("  [{}],\n", escape_typst_text(cell)));
+                        }
                     }
                 }
                 typ.push_str(")\n#set text(size: 9.5pt)\n#v(10pt)\n\n");

@@ -613,7 +613,11 @@ pub enum RecipeStep {
     FillMissing {
         col: String,
         strategy: FillMissingStrategy,
-        #[serde(default, rename = "defaultValue", skip_serializing_if = "Option::is_none")]
+        #[serde(
+            default,
+            rename = "defaultValue",
+            skip_serializing_if = "Option::is_none"
+        )]
         default_value: Option<String>,
     },
     Filter {
@@ -977,6 +981,19 @@ pub struct ExportOptions {
     pub xlsx_sheet_names: Option<HashMap<String, String>>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum OpenFilePurpose {
+    Import,
+    Recipe,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PickFilesResult {
+    pub paths: Vec<String>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PickDirResult {
@@ -1063,6 +1080,14 @@ pub enum PageOrientation {
     Landscape,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum ReportFontFamily {
+    #[default]
+    Sans,
+    Serif,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReportDocumentSpec {
@@ -1070,5 +1095,7 @@ pub struct ReportDocumentSpec {
     #[serde(default)]
     pub header_text: Option<String>,
     pub show_page_numbers: bool,
+    pub heading_font: ReportFontFamily,
+    pub body_font: ReportFontFamily,
     pub blocks: Vec<ReportBlock>,
 }

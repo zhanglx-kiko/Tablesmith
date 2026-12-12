@@ -110,9 +110,13 @@ export type ReportBlock =
   | { id: string; type: 'markdownNotes'; title?: string; markdown: string }
   | { id: string; type: 'pageBreak' };
 
+export type ReportFontFamily = 'sans' | 'serif';
+
 export interface ReportDocumentSpec {
   orientation: 'portrait' | 'landscape';
   headerText?: string;
   showPageNumbers: boolean;
+  headingFont: ReportFontFamily;
+  bodyFont: ReportFontFamily;
   blocks: ReportBlock[];
 }

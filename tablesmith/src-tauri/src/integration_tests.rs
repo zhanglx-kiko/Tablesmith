@@ -4,19 +4,19 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::time::Instant;
 
+use typst::World;
 use typst::diag::FileError;
 use typst::syntax::{RootedPath, VirtualPath, VirtualRoot};
-use typst::World;
-use zip::write::SimpleFileOptions;
 use zip::ZipWriter;
+use zip::write::SimpleFileOptions;
 
-use crate::engine::ingest::{ingest_normalized_sheets, NormalizedSheet};
+use crate::engine::ingest::{NormalizedSheet, ingest_normalized_sheets};
 use crate::engine::pool::DbPool;
 use crate::engine::query_builder::{copy_range, query_page, search_in_sheet};
 use crate::engine::schema::resolve_sheet;
 use crate::error::AppErrorCode;
 use crate::export::pdf_typst::{
-    compile_report_to_pdf_bytes, CompiledReportData, SandboxedReportWorld,
+    CompiledReportData, SandboxedReportWorld, compile_report_to_pdf_bytes,
 };
 use crate::export::{compute_kpi_metrics, export_dataset_to_file};
 use crate::import::{import_file_into_db, parse_file_to_sheets};
@@ -43,7 +43,7 @@ use crate::types::{
     FilterOperator, FilterRuleCondition, HealthFindingType, ImportOutcomePayload,
     JoinDuplicateMode, JoinKeyPair, JoinType, KpiAgg, MaskStrategy, PageOrientation, PivotAggType,
     PivotConfig, PivotMetric, PivotValueMode, RecipeStep, ReportBlock, ReportDocumentSpec,
-    ReportKpiItem, SaveResultSource, ValueMode,
+    ReportFontFamily, ReportKpiItem, SaveResultSource, ValueMode,
 };
 
 fn test_temp_dir(label: &str) -> PathBuf {
@@ -242,7 +242,11 @@ fn ast_all_27_whitelisted_functions_and_security() {
         ("CEIL([a])", "10", "-2"),
         ("MIN([a], [b])", "4", "-2.5"),
         ("MAX([a], [b])", "10", "0"),
-        ("CONCAT(TRIM([txt]), \"!\", \"1\")", "表匠Hello!1", "Tablesmith!1"),
+        (
+            "CONCAT(TRIM([txt]), \"!\", \"1\")",
+            "表匠Hello!1",
+            "Tablesmith!1",
+        ),
         ("TRIM([txt])", "表匠Hello", "Tablesmith"),
         ("UPPER(TRIM([txt]))", "表匠HELLO", "TABLESMITH"),
         ("LOWER(TRIM([txt]))", "表匠hello", "tablesmith"),
@@ -250,23 +254,27 @@ fn ast_all_27_whitelisted_functions_and_security() {
         ("RIGHT(TRIM([txt]), 5)", "Hello", "smith"),
         ("MID(TRIM([txt]), 2, 2)", "匠H", "ab"),
         ("LEN(TRIM([txt]))", "7", "10"),
-        ("REPLACE(TRIM([txt]), \"Hello\", \"V1\")", "表匠V1", "Tablesmith"),
+        (
+            "REPLACE(TRIM([txt]), \"Hello\", \"V1\")",
+            "表匠V1",
+            "Tablesmith",
+        ),
         ("CONTAINS([txt], \"表匠\")", "TRUE", "FALSE"),
         ("YEAR([d1])", "2024", "2024"),
         ("MONTH([d1])", "1", "1"),
         ("DAY([d1])", "15", "1"),
-        ("FORMAT_DATE([d1], \"YYYY/MM/DD\")", "2024/01/15", "2024/01/01"),
+        (
+            "FORMAT_DATE([d1], \"YYYY/MM/DD\")",
+            "2024/01/15",
+            "2024/01/01",
+        ),
         ("DATEDIFF([d1], [d2], \"day\")", "65", "366"),
         ("[a] / [b]", "2.5", "#DIV/0!"),
     ];
 
     for (expr, want0, want1) in cases {
         let preview = preview_expression_rows(&conn, &sheet, expr, 5);
-        assert!(
-            preview.ok,
-            "expr `{expr}` failed: {:?}",
-            preview.error
-        );
+        assert!(preview.ok, "expr `{expr}` failed: {:?}", preview.error);
         let samples = preview.samples.expect("samples");
         assert_eq!(samples[0], want0, "expr `{expr}` row 0");
         assert_eq!(samples[1], want1, "expr `{expr}` row 1");
@@ -299,15 +307,39 @@ fn health_check_detects_all_11_rules_and_exempts_section_rows() {
     let mut rows: Vec<Vec<&str>> = vec![
         vec!["ORD-01", "100", "200", "300", "2024-01-01", "华东区", "300"],
         vec!["ORD-01", "100", "200", "300", "2024-01-01", "华东区", "300"], // duplicateKey + duplicateRow
-        vec!["ORD-02", " 120 ", "¥1,500", "250", "2024/01/02", "华东 区", "370"], // whitespace + numberAsText + mixedDateFormat + variantSpelling
-        vec!["ORD-03", "#DIV/0!", "abc", "180", "2024-01-03", "华南区", "999"], // formulaError + nonNumeric + typedInFormulaColumn
-        vec!["ORD-04", "", "210", "190", "2024-01-04", "华东区", "400"], // missing
+        vec![
+            "ORD-02",
+            " 120 ",
+            "¥1,500",
+            "250",
+            "2024/01/02",
+            "华东 区",
+            "370",
+        ], // whitespace + numberAsText + mixedDateFormat + variantSpelling
+        vec![
+            "ORD-03",
+            "#DIV/0!",
+            "abc",
+            "180",
+            "2024-01-03",
+            "华南区",
+            "999",
+        ], // formulaError + nonNumeric + typedInFormulaColumn
+        vec!["ORD-04", "", "210", "190", "2024-01-04", "华东区", "400"],    // missing
         // Embedded section heading row: >= 3 numeric cols and >80% empty/non-numeric -> MUST be exempt from nonNumeric/missing
         vec!["二季度分区", "", "", "", "", "", ""],
     ];
     for i in 5..120 {
         let _ = i;
-        rows.push(vec!["ORD-XX", "100", "200", "300", "2024-01-05", "华东区", "300"]);
+        rows.push(vec![
+            "ORD-XX",
+            "100",
+            "200",
+            "300",
+            "2024-01-05",
+            "华东区",
+            "300",
+        ]);
     }
     // Fix unique IDs on rows 6..121 and add 1 extreme outlier (1 / 118 <= 1% per SRS §5.3.2 #11)
     let owned_rows: Vec<Vec<String>> = rows
@@ -434,17 +466,44 @@ fn controlled_edit_three_state_and_step_replay_linkage() {
     let base_resolved = resolve_sheet(&conn, &sheet_id, false).expect("base");
     let page = query_page(&conn, &base_resolved, 0, 10, &[], &[], ValueMode::Excel).expect("page");
     assert_eq!(page.rows[0].cells[1], "250");
-    assert_eq!(page.rows[0].edited.as_ref().and_then(|m| m.get(&1)).map(String::as_str), Some("100"));
-    assert!(page.rows[0].display.as_ref().and_then(|m| m.get(&1)).is_none(), "edited cell must hide stale display");
-    assert!(page.rows[0].formulas.as_ref().and_then(|m| m.get(&1)).is_none(), "edited cell must hide stale formula");
+    assert_eq!(
+        page.rows[0]
+            .edited
+            .as_ref()
+            .and_then(|m| m.get(&1))
+            .map(String::as_str),
+        Some("100")
+    );
+    assert!(
+        page.rows[0]
+            .display
+            .as_ref()
+            .and_then(|m| m.get(&1))
+            .is_none(),
+        "edited cell must hide stale display"
+    );
+    assert!(
+        page.rows[0]
+            .formulas
+            .as_ref()
+            .and_then(|m| m.get(&1))
+            .is_none(),
+        "edited cell must hide stale formula"
+    );
 
     let working_after = resolve_sheet(&conn, &sheet_id, true).expect("working");
-    assert_eq!(working_after.row_count, 2, "step chain must auto-refresh with edited cell");
+    assert_eq!(
+        working_after.row_count, 2,
+        "step chain must auto-refresh with edited cell"
+    );
 
     // Undo -> back to 100 (1 row in working steps), Redo -> 250 again
     let u = undo_cell_edit_op(&conn, &sheet_id).expect("undo");
     assert_eq!(u.edit_count, 0);
-    assert_eq!(resolve_sheet(&conn, &sheet_id, true).expect("w").row_count, 1);
+    assert_eq!(
+        resolve_sheet(&conn, &sheet_id, true).expect("w").row_count,
+        1
+    );
 
     let r = redo_cell_edit_op(&conn, &sheet_id).expect("redo");
     assert_eq!(r.edit_count, 1);
@@ -458,7 +517,8 @@ fn controlled_edit_three_state_and_step_replay_linkage() {
     assert_eq!(cleared.cleared_count, 1);
 
     // Verify commit_steps_to_sheet + undo_step + reset_steps + preflight_recipe_columns
-    let _ = apply_step_to_sheet(&conn, &sheet_id, &RecipeStep::Trim { cols: None }, false).expect("trim");
+    let _ = apply_step_to_sheet(&conn, &sheet_id, &RecipeStep::Trim { cols: None }, false)
+        .expect("trim");
     let after_undo = undo_last_step(&conn, &sheet_id).expect("undo step");
     assert_eq!(after_undo.steps.len(), 1);
     let committed = commit_working_steps(&conn, &sheet_id).expect("commit");
@@ -489,8 +549,8 @@ fn pivot_drill_and_compare_join_union_and_chart_kpi() {
         vec!["id", "region", "channel", "revenue"],
         vec![
             vec!["1", "华东", "线上", "100"],
-            vec!["2", "华东", "", "50"],       // empty-string col bucket `(空白)`
-            vec!["3", "总计", "线上", "200"],   // literal business value "总计" != system total!
+            vec!["2", "华东", "", "50"], // empty-string col bucket `(空白)`
+            vec!["3", "总计", "线上", "200"], // literal business value "总计" != system total!
             vec!["4", "华南", "线下", "150"],
         ],
         Vec::new(),
@@ -501,10 +561,10 @@ fn pivot_drill_and_compare_join_union_and_chart_kpi() {
         "SalesB",
         vec!["id", "region", "channel", "revenue"],
         vec![
-            vec!["1", "华东", "线上", "120"],   // modified
-            vec!["3", "总计", "线上", "200"],   // unchanged
-            vec!["5", "华北", "线上", "300"],   // added
-            vec!["", "华北", "线上", "10"],     // empty key
+            vec!["1", "华东", "线上", "120"], // modified
+            vec!["3", "总计", "线上", "200"], // unchanged
+            vec!["5", "华北", "线上", "300"], // added
+            vec!["", "华北", "线上", "10"],   // empty key
         ],
         Vec::new(),
         Vec::new(),
@@ -546,7 +606,8 @@ fn pivot_drill_and_compare_join_union_and_chart_kpi() {
     )
     .expect("pivot");
     let piv_resolved = resolve_sheet(&conn, &s1_id, true).expect("piv resolved");
-    let piv_page = query_page(&conn, &piv_resolved, 0, 20, &[], &[], ValueMode::Excel).expect("piv page");
+    let piv_page =
+        query_page(&conn, &piv_resolved, 0, 20, &[], &[], ValueMode::Excel).expect("piv page");
     // 3 business rows (华东, 华南, 总计) + 1 system Grand Total row (`is_total_row == Some(true)`)
     assert_eq!(piv_page.rows.len(), 4);
     assert_eq!(piv_page.rows[3].is_total_row, Some(true));
@@ -603,7 +664,13 @@ fn pivot_drill_and_compare_join_union_and_chart_kpi() {
     )
     .expect("retune pivot");
     assert_eq!(pstate2.steps.len(), 1);
-    assert!(pstate2.working_sheet_meta.headers.iter().any(|h| h.starts_with("平均值项:")));
+    assert!(
+        pstate2
+            .working_sheet_meta
+            .headers
+            .iter()
+            .any(|h| h.starts_with("平均值项:"))
+    );
 
     // Save working pivot as permanent sheet
     let saved = save_source_as_sheet(
@@ -760,7 +827,10 @@ fn sandboxed_typst_pdf_compiles_multipage_cjk_and_blocks_disk_reads() {
         VirtualPath::new("/etc/passwd").expect("vpath"),
     )
     .intern();
-    assert!(matches!(world.file(passwd_id), Err(FileError::AccessDenied)));
+    assert!(matches!(
+        world.file(passwd_id),
+        Err(FileError::AccessDenied)
+    ));
     let win_id = RootedPath::new(
         VirtualRoot::Project,
         VirtualPath::new("/Windows/win.ini").expect("vpath"),
@@ -802,6 +872,8 @@ fn sandboxed_typst_pdf_compiles_multipage_cjk_and_blocks_disk_reads() {
         orientation: PageOrientation::Portrait,
         header_text: Some("表匠 Tablesmith 矢量排版测试".into()),
         show_page_numbers: true,
+        heading_font: ReportFontFamily::Sans,
+        body_font: ReportFontFamily::Sans,
         blocks: vec![
             ReportBlock::Header {
                 id: "h1".into(),
@@ -854,8 +926,14 @@ fn sandboxed_typst_pdf_compiles_multipage_cjk_and_blocks_disk_reads() {
     };
 
     let (pdf_bytes, pages) = compile_report_to_pdf_bytes(&spec, &data).expect("compile pdf");
-    assert!(pdf_bytes.starts_with(b"%PDF-"), "must emit valid PDF header");
-    assert!(pages >= 2, "120-row table must span >= 2 pages, got {pages}");
+    assert!(
+        pdf_bytes.starts_with(b"%PDF-"),
+        "must emit valid PDF header"
+    );
+    assert!(
+        pages >= 2,
+        "120-row table must span >= 2 pages, got {pages}"
+    );
 }
 
 // ==================== 7. 12 Security Red-Team Payloads (<= 5s Block) ====================
@@ -871,8 +949,10 @@ fn security_red_team_12_payloads_blocked_under_5s() {
         let bomb_path = tmp.join("zip_bomb.xlsx");
         let f = fs::File::create(&bomb_path).expect("create bomb");
         let mut zw = ZipWriter::new(f);
-        let opts = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
-        zw.start_file("xl/worksheets/sheet1.xml", opts).expect("entry");
+        let opts =
+            SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+        zw.start_file("xl/worksheets/sheet1.xml", opts)
+            .expect("entry");
         let zeros = vec![b' '; 1024 * 1024]; // 1 MB of spaces compresses to ~1 KB!
         for _ in 0..600 {
             // 600 MB in single entry exceeds 512 MB per-entry hard limit!
@@ -1015,7 +1095,10 @@ fn security_red_team_12_payloads_blocked_under_5s() {
             "SLEEP(10)",
         ] {
             let preview = preview_expression_rows(&conn, &sh, malicious_expr, 5);
-            assert!(!preview.ok, "malicious expr must be rejected: {malicious_expr}");
+            assert!(
+                !preview.ok,
+                "malicious expr must be rejected: {malicious_expr}"
+            );
             assert_eq!(
                 preview.error.map(|e| e.code),
                 Some(AppErrorCode::ExpressionError)
@@ -1045,7 +1128,8 @@ fn security_red_team_12_payloads_blocked_under_5s() {
         )
         .expect("mask");
         let masked_sheet = resolve_sheet(&conn, &sid, true).expect("masked");
-        let page = query_page(&conn, &masked_sheet, 0, 10, &[], &[], ValueMode::Excel).expect("page");
+        let page =
+            query_page(&conn, &masked_sheet, 0, 10, &[], &[], ValueMode::Excel).expect("page");
         assert_eq!(page.rows[0].cells[0], "138****5678");
         assert!(page.rows[0].display.is_none());
         assert!(page.rows[0].formulas.is_none());
@@ -1162,7 +1246,10 @@ fn health_defects_csv_matches_planted_json_exactly() {
         .join("edge-cases")
         .join("health_defects.planted.json");
     assert!(csv_path.is_file(), "health_defects.csv missing");
-    assert!(planted_path.is_file(), "health_defects.planted.json missing");
+    assert!(
+        planted_path.is_file(),
+        "health_defects.planted.json missing"
+    );
 
     let planted: HashMap<String, Vec<u64>> =
         serde_json::from_str(&fs::read_to_string(&planted_path).expect("read planted json"))
@@ -1440,5 +1527,178 @@ fn pivot_matches_excel_com_oracle() {
             assert!((got - exp).abs() < 1e-6);
         }
         reset_all_steps(&conn, &sheet_id).expect("reset");
+    }
+}
+
+#[test]
+fn report_font_selection_serialization_and_rare_gb18030_pdf_compile() {
+    // 1. Default enum variant is Sans (黑体), and missing required font fields are strictly rejected
+    assert_eq!(ReportFontFamily::default(), ReportFontFamily::Sans);
+    let missing_fonts_json = r#"{
+        "orientation": "portrait",
+        "showPageNumbers": true,
+        "blocks": []
+    }"#;
+    assert!(
+        serde_json::from_str::<ReportDocumentSpec>(missing_fonts_json).is_err(),
+        "missing headingFont/bodyFont must be rejected without legacy fallback"
+    );
+
+    // 2. Explicit serif/sans round-trip serialization
+    let explicit_json = r#"{
+        "orientation": "landscape",
+        "headerText": "字体持久化验证",
+        "showPageNumbers": false,
+        "headingFont": "serif",
+        "bodyFont": "sans",
+        "blocks": []
+    }"#;
+    let parsed_explicit: ReportDocumentSpec =
+        serde_json::from_str(explicit_json).expect("deserialize explicit fonts");
+    assert_eq!(parsed_explicit.heading_font, ReportFontFamily::Serif);
+    assert_eq!(parsed_explicit.body_font, ReportFontFamily::Sans);
+    let roundtrip = serde_json::to_value(&parsed_explicit).expect("serialize report spec");
+    assert_eq!(roundtrip["headingFont"], "serif");
+    assert_eq!(roundtrip["bodyFont"], "sans");
+
+    // 3. Invalid font enum must be rejected
+    let invalid_json = r#"{
+        "orientation": "portrait",
+        "showPageNumbers": true,
+        "headingFont": "comic-sans",
+        "bodyFont": "sans",
+        "blocks": []
+    }"#;
+    assert!(
+        serde_json::from_str::<ReportDocumentSpec>(invalid_json).is_err(),
+        "invalid ReportFontFamily enum value must fail validation"
+    );
+
+    // 4. Multi-page PDF compilation across Sans, Serif, and Mixed font pairs with GB18030 rare CJK name characters
+    let rare_names = [
+        "朱镕", "陶喆", "王淼", "荀彧", "张翊", "李赟", "赵祺", "刘䶮", "陈堃", "周煊", "林昳",
+        "吴龘", "郑㑇", "黄𤧛", "孙𨱇", "马𫘝",
+    ];
+    let mut table_rows = Vec::with_capacity(120);
+    for i in 1..=120 {
+        let person = rare_names[(i - 1) % rare_names.len()];
+        table_rows.push(vec![
+            format!("ORD-{i:04}"),
+            format!("{person}（华东{i}店）"),
+            format!("{}.75", i * 1250),
+        ]);
+    }
+    let mut tables = HashMap::new();
+    tables.insert(
+        "blk_font_tbl".to_string(),
+        (
+            vec!["订单编号".into(), "客户姓名".into(), "签约金额".into()],
+            table_rows,
+            vec![false, false, true],
+        ),
+    );
+    let mut kpis = HashMap::new();
+    kpis.insert(
+        "k_font".to_string(),
+        crate::types::KpiMetricResult {
+            id: "k_font".into(),
+            value: Some(1280500.75),
+            display: "¥1,280,500.75".into(),
+        },
+    );
+    let data = crate::export::pdf_typst::CompiledReportData {
+        kpi_by_id: kpis,
+        tables_by_block_id: tables,
+    };
+
+    let out_dir = std::env::var_os("TABLESMITH_WRITE_TEST_PDF_DIR").map(PathBuf::from);
+    if let Some(ref dir) = out_dir {
+        fs::create_dir_all(dir).expect("create pdf verify dir");
+    }
+
+    for (tag, heading_font, body_font, svg_font) in [
+        (
+            "sans",
+            ReportFontFamily::Sans,
+            ReportFontFamily::Sans,
+            "Inter, Noto Sans SC, sans-serif",
+        ),
+        (
+            "serif",
+            ReportFontFamily::Serif,
+            ReportFontFamily::Serif,
+            "Source Serif 4, Noto Serif SC, serif",
+        ),
+        (
+            "mixed",
+            ReportFontFamily::Sans,
+            ReportFontFamily::Serif,
+            "Source Serif 4, Noto Serif SC, serif",
+        ),
+    ] {
+        let svg = format!(
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="460" height="180" viewBox="0 0 460 180"><rect x="24" y="30" width="76" height="110" fill="#2563eb"/><rect x="136" y="55" width="76" height="85" fill="#0ea5e9"/><text x="36" y="162" font-family="{svg_font}" font-size="12" fill="#0f172a">华东大区 East</text><text x="148" y="162" font-family="{svg_font}" font-size="12" fill="#0f172a">华南大区 South</text></svg>"##
+        );
+        let spec = ReportDocumentSpec {
+            orientation: PageOrientation::Portrait,
+            header_text: Some("Tablesmith Font Matrix 字体矩阵校验".into()),
+            show_page_numbers: true,
+            heading_font,
+            body_font,
+            blocks: vec![
+                ReportBlock::Header {
+                    id: "h_font".into(),
+                    title: "2026 Annual Report 年度经营分析报告".into(),
+                    subtitle: Some("GB18030 Rare CJK & Bundled Font Verification".into()),
+                    author: Some("张凌霄".into()),
+                    department: Some("数据工程部".into()),
+                    date: Some("2026-12-12".into()),
+                    show_divider: Some(true),
+                },
+                ReportBlock::KpiRow {
+                    id: "kpi_font".into(),
+                    items: vec![ReportKpiItem {
+                        id: "k_font".into(),
+                        label: "总签约金额 Total Value".into(),
+                        sheet_id: "00000000000000000000000000000000".into(),
+                        use_working_steps: None,
+                        col: "签约金额".into(),
+                        agg: KpiAgg::Sum,
+                        prefix: Some("¥".into()),
+                        suffix: None,
+                    }],
+                },
+                ReportBlock::Chart {
+                    id: "c_font".into(),
+                    title: "大区签约对比 Regional Comparison".into(),
+                    svg_content: svg,
+                    aspect_ratio: Some(2.4),
+                },
+                ReportBlock::MarkdownNotes {
+                    id: "m_font".into(),
+                    title: Some("生僻字人名覆盖校验 Rare CJK Coverage".into()),
+                    markdown: "- **人名样本**：朱镕、陶喆、王淼、荀彧、张翊、李赟、赵祺、刘䶮、陈堃、周煊、林昳、吴龘、郑㑇、黄𤧛、孙𨱇、马𫘝\n- *批次流水*：Batch ID `TS-2026-FONT-001`".into(),
+                },
+                ReportBlock::SummaryTable {
+                    id: "blk_font_tbl".into(),
+                    title: "跨页签约明细表 Cross-Page Summary".into(),
+                    sheet_id: "00000000000000000000000000000000".into(),
+                    use_working_steps: None,
+                    cols: vec!["订单编号".into(), "客户姓名".into(), "签约金额".into()],
+                    max_rows: 120,
+                    value_mode: ValueMode::Raw,
+                },
+            ],
+        };
+
+        let (pdf_bytes, pages) =
+            crate::export::pdf_typst::compile_report_to_pdf_bytes(&spec, &data)
+                .unwrap_or_else(|e| panic!("compile {tag} PDF failed: {e:?}"));
+        assert!(pdf_bytes.starts_with(b"%PDF-"), "{tag} PDF header missing");
+        assert!(pages >= 3, "{tag} expected >= 3 pages, got {pages}");
+        if let Some(ref dir) = out_dir {
+            fs::write(dir.join(format!("report-{tag}.pdf")), &pdf_bytes)
+                .expect("write verification pdf");
+        }
     }
 }
