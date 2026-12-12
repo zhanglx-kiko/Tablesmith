@@ -1,397 +1,336 @@
 import { create } from 'zustand';
-import type { FileData, SheetData } from '../types';
-import {
-  saveWorkspace,
-  loadWorkspace,
-  clearWorkspace,
-  loadCachedFile,
-} from '../services/storageService';
+import type {
+  DatasetMeta,
+  RecentFileRecord,
+  RecipeStep,
+  SheetMeta,
+  TaskProgressPayload,
+  ThemeMode,
+  ToastItem,
+  ValueMode,
+  WorkspaceSnapshot,
+} from '../types';
 
-export type ThemeMode = 'light' | 'dark' | 'system';
+const STORAGE_KEYS = {
+  theme: 'tablesmith_theme_mode',
+  sidebar: 'tablesmith_sidebar_collapsed',
+  zoom: 'tablesmith_table_zoom',
+  valueMode: 'tablesmith_value_mode',
+  recent: 'tablesmith_recent_history',
+} as const;
 
-export interface RecentHistoryItem {
-  id: string;
-  fileName: string;
-  fileType: string;
-  rowCount: number;
-  colCount: number;
-  timestamp: string;
-}
-
-const RECENT_HISTORY_KEY = 'tablesmith_recent_history';
-const THEME_KEY = 'tablesmith_theme_mode';
-const TABLE_ZOOM_KEY = 'tablesmith_table_zoom';
-const VALUE_MODE_KEY = 'tablesmith_value_mode';
-
-/** What table cells show: Excel's formatted text (default) or the stored raw value. */
-export type ValueMode = 'excel' | 'raw';
-
-function loadInitialValueMode(): ValueMode {
+function safeGetStorage(key: string): string | null {
   try {
-    return localStorage.getItem(VALUE_MODE_KEY) === 'raw' ? 'raw' : 'excel';
+    return window.localStorage.getItem(key);
   } catch {
-    return 'excel';
+    return null;
   }
 }
 
-function loadInitialTableZoom(): number {
+function safeSetStorage(key: string, val: string): void {
   try {
-    const stored = typeof window !== 'undefined' ? localStorage.getItem(TABLE_ZOOM_KEY) : null;
-    const num = stored ? Number(stored) : 100;
-    return num >= 70 && num <= 160 ? num : 100;
-  } catch {
-    return 100;
-  }
-}
-
-export function getSystemDark(): boolean {
-  if (typeof window === 'undefined') return false;
-  return window.matchMedia?.('(prefers-color-scheme: dark)').matches ?? false;
-}
-
-export function getIsDark(theme: ThemeMode, systemDark?: boolean): boolean {
-  if (typeof window === 'undefined') return false;
-  if (theme === 'dark') return true;
-  if (theme === 'light') return false;
-  return systemDark ?? getSystemDark();
-}
-
-export function applyThemeClass(theme: ThemeMode): void {
-  if (typeof window === 'undefined') return;
-  const isDark = getIsDark(theme);
-  if (isDark) {
-    document.documentElement.classList.add('dark');
-    document.documentElement.setAttribute('data-theme', 'dark');
-    document.body?.classList.add('dark');
-  } else {
-    document.documentElement.classList.remove('dark');
-    document.documentElement.setAttribute('data-theme', 'light');
-    document.body?.classList.remove('dark');
-  }
-}
-
-function loadInitialTheme(): ThemeMode {
-  try {
-    const stored = typeof window !== 'undefined' ? (localStorage.getItem(THEME_KEY) as ThemeMode) : null;
-    const theme: ThemeMode = stored === 'dark' || stored === 'light' || stored === 'system' ? stored : 'system';
-    applyThemeClass(theme);
-    return theme;
-  } catch {
-    return 'system';
-  }
-}
-
-// Listen to OS system color scheme changes in real-time
-if (typeof window !== 'undefined' && window.matchMedia) {
-  window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', (e) => {
-    try {
-      const state = useDataStore.getState();
-      state.setSystemDark(e.matches);
-      if (state.theme === 'system') {
-        applyThemeClass('system');
-      }
-    } catch {
-      // ignore
-    }
-  });
-}
-
-function loadInitialHistory(): RecentHistoryItem[] {
-  try {
-    const raw = typeof window !== 'undefined' ? localStorage.getItem(RECENT_HISTORY_KEY) : null;
-    return raw ? JSON.parse(raw) : [];
-  } catch {
-    return [];
-  }
-}
-
-function persistHistory(history: RecentHistoryItem[]): void {
-  try {
-    if (typeof window !== 'undefined') {
-      localStorage.setItem(RECENT_HISTORY_KEY, JSON.stringify(history.slice(0, 25)));
-    }
+    window.localStorage.setItem(key, val);
   } catch {
     // ignore storage quota errors
   }
 }
 
-let saveTimer: ReturnType<typeof setTimeout> | null = null;
-function schedulePersistWorkspace(
-  files: FileData[],
-  activeFileIndex: number,
-  activeSheetIndex: number,
-): void {
-  if (saveTimer) clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => {
-    if (files.length === 0) {
-      void clearWorkspace();
-    } else {
-      void saveWorkspace(files, activeFileIndex, activeSheetIndex);
-    }
-  }, 250);
+function loadInitialTheme(): ThemeMode {
+  const v = safeGetStorage(STORAGE_KEYS.theme);
+  if (v === 'light' || v === 'dark' || v === 'system') return v;
+  return 'system';
 }
 
-export interface ToastItem {
-  id: string;
-  type: 'success' | 'error' | 'info';
-  title: string;
-  message?: string;
-  path?: string;
-  duration?: number;
+function loadInitialZoom(): number {
+  const raw = Number(safeGetStorage(STORAGE_KEYS.zoom));
+  if (Number.isFinite(raw) && raw >= 70 && raw <= 160) return raw;
+  return 100;
 }
 
-interface DataStoreState {
-  files: FileData[];
-  activeFileIndex: number;
+function loadInitialValueMode(): ValueMode {
+  const v = safeGetStorage(STORAGE_KEYS.valueMode);
+  return v === 'raw' ? 'raw' : 'excel';
+}
+
+function loadRecentHistory(): RecentFileRecord[] {
+  const raw = safeGetStorage(STORAGE_KEYS.recent);
+  if (!raw) return [];
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter(
+        (item): item is RecentFileRecord =>
+          typeof item === 'object' &&
+          item !== null &&
+          typeof (item as Record<string, unknown>).fileName === 'string',
+      )
+      .slice(0, 25);
+  } catch {
+    return [];
+  }
+}
+
+export function detectSystemPrefersDark(): boolean {
+  try {
+    return window.matchMedia('(prefers-color-scheme: dark)').matches;
+  } catch {
+    return false;
+  }
+}
+
+export interface DataStoreState {
+  isInitialized: boolean;
+  datasets: DatasetMeta[];
+  activeDatasetIndex: number;
   activeSheetIndex: number;
-  recentHistory: RecentHistoryItem[];
-  theme: ThemeMode;
-  systemDark: boolean;
-  toasts: ToastItem[];
+  lastExportDir?: string;
+  workspaceBytes: number;
+  themeMode: ThemeMode;
+  systemPrefersDark: boolean;
+  sidebarCollapsed: boolean;
   tableZoom: number;
   valueMode: ValueMode;
-  isInitialized: boolean;
+  recentHistory: RecentFileRecord[];
+  pendingStepTemplate: RecipeStep | null;
+  lastRecordedRecipe: RecipeStep[] | null;
+  activeProgress: TaskProgressPayload | null;
+  toasts: ToastItem[];
 
-  initWorkspace: () => Promise<void>;
-  reopenFromHistory: (fileName: string) => Promise<boolean>;
-
-  addFile: (file: FileData) => void;
-  removeFile: (index: number) => void;
-  setActiveFile: (index: number) => void;
-  setActiveSheet: (index: number) => void;
-
-  updateSheet: (fileIndex: number, sheetIndex: number, newSheet: SheetData) => void;
-  addSheetToFile: (fileIndex: number, newSheet: SheetData) => void;
-  clearRecentHistory: () => void;
-  setTheme: (theme: ThemeMode) => void;
-  setSystemDark: (dark: boolean) => void;
+  hydrateWorkspace: (snap: WorkspaceSnapshot) => void;
+  setActiveSelection: (datasetIndex: number, sheetIndex: number) => void;
+  addDataset: (dataset: DatasetMeta, workspaceBytes: number) => void;
+  removeDatasetLocal: (datasetId: string, workspaceBytes: number) => void;
+  updateSheetMeta: (sheetId: string, updater: (prev: SheetMeta) => SheetMeta) => void;
+  appendSheetToDataset: (datasetId: string, sheet: SheetMeta, activate?: boolean) => void;
+  setWorkspaceBytes: (bytes: number) => void;
+  setLastExportDir: (dir: string | undefined) => void;
+  setThemeMode: (mode: ThemeMode) => void;
+  setSystemPrefersDark: (isDark: boolean) => void;
+  setSidebarCollapsed: (collapsed: boolean) => void;
   setTableZoom: (zoom: number) => void;
   setValueMode: (mode: ValueMode) => void;
-  showToast: (toast: {
-    type?: 'success' | 'error' | 'info';
-    title: string;
-    message?: string;
-    path?: string;
-    duration?: number;
-  }) => void;
+  recordRecentFile: (rec: RecentFileRecord) => void;
+  clearRecentHistory: () => void;
+  setPendingStepTemplate: (step: RecipeStep | null) => void;
+  setLastRecordedRecipe: (steps: RecipeStep[] | null) => void;
+  setActiveProgress: (progress: TaskProgressPayload | null) => void;
+  pushToast: (toast: Omit<ToastItem, 'id' | 'persistent'> & { persistent?: boolean }) => string;
   dismissToast: (id: string) => void;
-
-  /** Computed-like helpers */
-  getActiveFile: () => FileData | null;
-  getActiveSheet: () => SheetData | null;
 }
 
-export const useDataStore = create<DataStoreState>((set, get) => ({
-  files: [],
-  activeFileIndex: 0,
-  activeSheetIndex: 0,
-  recentHistory: loadInitialHistory(),
-  theme: loadInitialTheme(),
-  systemDark: getSystemDark(),
-  tableZoom: loadInitialTableZoom(),
-  valueMode: loadInitialValueMode(),
-  toasts: [],
+let toastSeq = 0;
+
+export const useDataStore = create<DataStoreState>((set) => ({
   isInitialized: false,
+  datasets: [],
+  activeDatasetIndex: 0,
+  activeSheetIndex: 0,
+  lastExportDir: undefined,
+  workspaceBytes: 0,
+  themeMode: loadInitialTheme(),
+  systemPrefersDark: detectSystemPrefersDark(),
+  sidebarCollapsed: safeGetStorage(STORAGE_KEYS.sidebar) === '1',
+  tableZoom: loadInitialZoom(),
+  valueMode: loadInitialValueMode(),
+  recentHistory: loadRecentHistory(),
+  pendingStepTemplate: null,
+  lastRecordedRecipe: null,
+  activeProgress: null,
+  toasts: [],
 
-  initWorkspace: async () => {
-    try {
-      const saved = await loadWorkspace();
-      if (saved && saved.files && saved.files.length > 0) {
-        set({
-          files: saved.files,
-          activeFileIndex: Math.min(Math.max(0, saved.activeFileIndex), saved.files.length - 1),
-          activeSheetIndex: Math.max(0, saved.activeSheetIndex),
-          isInitialized: true,
-        });
-        return;
+  hydrateWorkspace: (snap) =>
+    set({
+      isInitialized: true,
+      datasets: snap.datasets,
+      activeDatasetIndex: snap.activeDatasetIndex,
+      activeSheetIndex: snap.activeSheetIndex,
+      lastExportDir: snap.lastExportDir,
+      workspaceBytes: snap.workspaceBytes,
+    }),
+
+  setActiveSelection: (datasetIndex, sheetIndex) =>
+    set((state) => {
+      if (state.datasets.length === 0) {
+        return { activeDatasetIndex: 0, activeSheetIndex: 0 };
       }
-    } catch (err) {
-      console.warn('[useDataStore] Failed to restore workspace from IndexedDB:', err);
-    }
-    set({ isInitialized: true });
+      const dsIdx = Math.max(0, Math.min(datasetIndex, state.datasets.length - 1));
+      const ds = state.datasets[dsIdx];
+      const shLen = ds?.sheets.length ?? 0;
+      const shIdx = shLen > 0 ? Math.max(0, Math.min(sheetIndex, shLen - 1)) : 0;
+      return { activeDatasetIndex: dsIdx, activeSheetIndex: shIdx };
+    }),
+
+  addDataset: (dataset, workspaceBytes) =>
+    set((state) => {
+      const datasets = [...state.datasets, dataset];
+      const totalRows = dataset.sheets.reduce((acc, s) => acc + s.rowCount, 0);
+      const rec: RecentFileRecord = {
+        fileName: dataset.fileName,
+        fileType: dataset.fileType,
+        sheetCount: dataset.sheets.length,
+        totalRows,
+        importedAt: Date.now(),
+      };
+      const recentHistory = [
+        rec,
+        ...state.recentHistory.filter((r) => r.fileName !== rec.fileName),
+      ].slice(0, 25);
+      safeSetStorage(STORAGE_KEYS.recent, JSON.stringify(recentHistory));
+      return {
+        datasets,
+        activeDatasetIndex: datasets.length - 1,
+        activeSheetIndex: 0,
+        workspaceBytes,
+        recentHistory,
+      };
+    }),
+
+  removeDatasetLocal: (datasetId, workspaceBytes) =>
+    set((state) => {
+      const removeIdx = state.datasets.findIndex((d) => d.datasetId === datasetId);
+      if (removeIdx < 0) return { workspaceBytes };
+      const datasets = state.datasets.filter((d) => d.datasetId !== datasetId);
+      if (datasets.length === 0) {
+        return {
+          datasets,
+          activeDatasetIndex: 0,
+          activeSheetIndex: 0,
+          workspaceBytes,
+        };
+      }
+      let nextDs = state.activeDatasetIndex;
+      let nextSh = state.activeSheetIndex;
+      if (removeIdx < state.activeDatasetIndex) {
+        // Keep exact same active dataset & sheet without jump (SRS §4.2 #2)
+        nextDs = state.activeDatasetIndex - 1;
+      } else if (removeIdx === state.activeDatasetIndex) {
+        nextDs = Math.min(removeIdx, datasets.length - 1);
+        nextSh = 0;
+      }
+      return {
+        datasets,
+        activeDatasetIndex: nextDs,
+        activeSheetIndex: nextSh,
+        workspaceBytes,
+      };
+    }),
+
+  updateSheetMeta: (sheetId, updater) =>
+    set((state) => ({
+      datasets: state.datasets.map((ds) => ({
+        ...ds,
+        sheets: ds.sheets.map((s) => (s.sheetId === sheetId ? updater(s) : s)),
+      })),
+    })),
+
+  appendSheetToDataset: (datasetId, sheet, activate = false) =>
+    set((state) => {
+      let targetDsIdx = state.activeDatasetIndex;
+      let targetShIdx = state.activeSheetIndex;
+      const datasets = state.datasets.map((ds, idx) => {
+        if (ds.datasetId !== datasetId) return ds;
+        const sheets = [...ds.sheets, sheet];
+        if (activate) {
+          targetDsIdx = idx;
+          targetShIdx = sheets.length - 1;
+        }
+        return { ...ds, sheets };
+      });
+      return {
+        datasets,
+        activeDatasetIndex: targetDsIdx,
+        activeSheetIndex: targetShIdx,
+      };
+    }),
+
+  setWorkspaceBytes: (workspaceBytes) => set({ workspaceBytes }),
+  setLastExportDir: (lastExportDir) => set({ lastExportDir }),
+
+  setThemeMode: (themeMode) => {
+    safeSetStorage(STORAGE_KEYS.theme, themeMode);
+    set({ themeMode });
   },
 
-  reopenFromHistory: async (fileName: string) => {
-    const existingIdx = get().files.findIndex((f) => f.fileName === fileName);
-    if (existingIdx !== -1) {
-      get().setActiveFile(existingIdx);
-      return true;
-    }
-    const cached = await loadCachedFile(fileName);
-    if (cached) {
-      get().addFile(cached);
-      return true;
-    }
-    return false;
+  setSystemPrefersDark: (systemPrefersDark) => set({ systemPrefersDark }),
+
+  setSidebarCollapsed: (sidebarCollapsed) => {
+    safeSetStorage(STORAGE_KEYS.sidebar, sidebarCollapsed ? '1' : '0');
+    set({ sidebarCollapsed });
   },
 
-  showToast: ({ type = 'success', title, message, path, duration = 3500 }) => {
-    const id = Math.random().toString(36).substring(7);
-    const newToast: ToastItem = { id, type, title, message, path, duration };
-    set((state) => ({ toasts: [...state.toasts, newToast] }));
-    if (duration > 0) {
-      setTimeout(() => {
-        get().dismissToast(id);
-      }, duration);
+  setTableZoom: (zoom) => {
+    const clamped = Math.max(70, Math.min(160, Math.round(zoom / 5) * 5));
+    safeSetStorage(STORAGE_KEYS.zoom, String(clamped));
+    set({ tableZoom: clamped });
+  },
+
+  setValueMode: (valueMode) => {
+    safeSetStorage(STORAGE_KEYS.valueMode, valueMode);
+    set({ valueMode });
+  },
+
+  recordRecentFile: (rec) =>
+    set((state) => {
+      const next = [rec, ...state.recentHistory.filter((r) => r.fileName !== rec.fileName)].slice(
+        0,
+        25,
+      );
+      safeSetStorage(STORAGE_KEYS.recent, JSON.stringify(next));
+      return { recentHistory: next };
+    }),
+
+  clearRecentHistory: () => {
+    safeSetStorage(STORAGE_KEYS.recent, '[]');
+    set({ recentHistory: [] });
+  },
+
+  setPendingStepTemplate: (pendingStepTemplate) => set({ pendingStepTemplate }),
+  setLastRecordedRecipe: (lastRecordedRecipe) => set({ lastRecordedRecipe }),
+  setActiveProgress: (activeProgress) => set({ activeProgress }),
+
+  pushToast: (input) => {
+    toastSeq += 1;
+    const id = `toast_${Date.now()}_${toastSeq}`;
+    const persistent = input.persistent ?? input.type === 'error';
+    const item: ToastItem = {
+      id,
+      type: input.type,
+      message: input.message,
+      actionLabel: input.actionLabel,
+      actionPath: input.actionPath,
+      persistent,
+    };
+    set((state) => {
+      const combined = [...state.toasts, item];
+      const persistentItems = combined.filter((t) => t.persistent).slice(-12);
+      const transientItems = combined.filter((t) => !t.persistent).slice(-4);
+      return { toasts: [...persistentItems, ...transientItems] };
+    });
+    if (!persistent) {
+      window.setTimeout(() => {
+        useDataStore.getState().dismissToast(id);
+      }, 4000);
     }
+    return id;
   },
 
   dismissToast: (id) =>
     set((state) => ({
       toasts: state.toasts.filter((t) => t.id !== id),
     })),
-
-  setTheme: (theme: ThemeMode) => {
-    applyThemeClass(theme);
-    try {
-      localStorage.setItem(THEME_KEY, theme);
-    } catch {
-      // ignore
-    }
-    set({ theme });
-  },
-
-  setSystemDark: (systemDark: boolean) => set({ systemDark }),
-
-  addFile: (file) =>
-    set((state) => {
-      const totalRows = file.sheets.reduce((sum, s) => sum + s.rows.length, 0);
-      const totalCols = file.sheets[0]?.headers.length || 0;
-      const now = new Date();
-      const timeStr = `${now.getMonth() + 1}/${now.getDate()} ${now.getHours().toString().padStart(2, '0')}:${now.getMinutes().toString().padStart(2, '0')}`;
-
-      const historyItem: RecentHistoryItem = {
-        id: Math.random().toString(36).substring(7),
-        fileName: file.fileName,
-        fileType: file.fileType,
-        rowCount: totalRows,
-        colCount: totalCols,
-        timestamp: timeStr,
-      };
-
-      const updatedHistory = [
-        historyItem,
-        ...state.recentHistory.filter((h) => h.fileName !== file.fileName),
-      ].slice(0, 25);
-
-      persistHistory(updatedHistory);
-
-      const updatedFiles = [...state.files, file];
-      const newActiveIdx = updatedFiles.length - 1;
-
-      schedulePersistWorkspace(updatedFiles, newActiveIdx, 0);
-
-      return {
-        files: updatedFiles,
-        activeFileIndex: newActiveIdx,
-        activeSheetIndex: 0,
-        recentHistory: updatedHistory,
-      };
-    }),
-
-  removeFile: (index) =>
-    set((state) => {
-      const newFiles = state.files.filter((_, i) => i !== index);
-      let newActive = state.activeFileIndex;
-      let newSheet = state.activeSheetIndex;
-      if (newFiles.length === 0) {
-        newActive = 0;
-        newSheet = 0;
-      } else if (index < state.activeFileIndex) {
-        newActive = state.activeFileIndex - 1;
-      } else if (index === state.activeFileIndex) {
-        newActive = Math.min(index, newFiles.length - 1);
-        newSheet = 0;
-      }
-      schedulePersistWorkspace(newFiles, newActive, newSheet);
-      return { files: newFiles, activeFileIndex: newActive, activeSheetIndex: newSheet };
-    }),
-
-  setActiveFile: (index) =>
-    set((state) => {
-      schedulePersistWorkspace(state.files, index, 0);
-      return { activeFileIndex: index, activeSheetIndex: 0 };
-    }),
-
-  setActiveSheet: (index) =>
-    set((state) => {
-      schedulePersistWorkspace(state.files, state.activeFileIndex, index);
-      return { activeSheetIndex: index };
-    }),
-
-  updateSheet: (fileIndex, sheetIndex, newSheet) =>
-    set((state) => {
-      const newFiles = [...state.files];
-      const targetFile = newFiles[fileIndex];
-      if (!targetFile) return state;
-
-      const newSheets = [...targetFile.sheets];
-      newSheets[sheetIndex] = newSheet;
-      newFiles[fileIndex] = { ...targetFile, sheets: newSheets };
-
-      schedulePersistWorkspace(newFiles, state.activeFileIndex, state.activeSheetIndex);
-      return { files: newFiles };
-    }),
-
-  addSheetToFile: (fileIndex, newSheet) =>
-    set((state) => {
-      const newFiles = [...state.files];
-      const targetFile = newFiles[fileIndex];
-      if (!targetFile) return state;
-
-      const newSheets = [...targetFile.sheets, newSheet];
-      newFiles[fileIndex] = { ...targetFile, sheets: newSheets };
-      const newSheetIdx = newSheets.length - 1;
-
-      schedulePersistWorkspace(newFiles, fileIndex, newSheetIdx);
-      return {
-        files: newFiles,
-        activeFileIndex: fileIndex,
-        activeSheetIndex: newSheetIdx,
-      };
-    }),
-
-  clearRecentHistory: () => {
-    persistHistory([]);
-    set({ recentHistory: [] });
-  },
-
-  setValueMode: (mode: ValueMode) => {
-    set({ valueMode: mode });
-    try {
-      localStorage.setItem(VALUE_MODE_KEY, mode);
-    } catch {
-      // Preference only; the table still switches for this session.
-    }
-  },
-
-  setTableZoom: (zoom: number) => {
-    const clamped = Math.min(Math.max(70, Math.round(zoom)), 160);
-    set({ tableZoom: clamped });
-    try {
-      if (typeof window !== 'undefined') {
-        localStorage.setItem(TABLE_ZOOM_KEY, String(clamped));
-      }
-    } catch {
-      // ignore
-    }
-  },
-
-  getActiveFile: () => {
-    const { files, activeFileIndex } = get();
-    return files[activeFileIndex] ?? null;
-  },
-
-  getActiveSheet: () => {
-    const file = get().getActiveFile();
-    if (!file) return null;
-    return file.sheets[get().activeSheetIndex] ?? null;
-  },
 }));
 
-/** Reactive dark-mode flag that also updates when OS color scheme changes in `system` mode. */
-export function useIsDark(): boolean {
-  const theme = useDataStore((s) => s.theme);
-  const systemDark = useDataStore((s) => s.systemDark);
-  return getIsDark(theme, systemDark);
+// Pure derived selectors (computed during render, zero mirrored useEffect state)
+export function selectEffectiveDark(state: DataStoreState): boolean {
+  return state.themeMode === 'system' ? state.systemPrefersDark : state.themeMode === 'dark';
+}
+
+export function selectActiveDataset(state: DataStoreState): DatasetMeta | null {
+  return state.datasets[state.activeDatasetIndex] ?? null;
+}
+
+export function selectActiveSheet(state: DataStoreState): SheetMeta | null {
+  const ds = state.datasets[state.activeDatasetIndex];
+  return ds?.sheets[state.activeSheetIndex] ?? null;
 }

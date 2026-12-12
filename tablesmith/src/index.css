@@ -2,6 +2,36 @@
 @tailwind components;
 @tailwind utilities;
 
+:root {
+  --ts-bg-canvas: #f8fafc;
+  --ts-bg-surface: #ffffff;
+  --ts-bg-elevated: #f1f5f9;
+  --ts-bg-header: #f1f5f9;
+  --ts-border-subtle: #e2e8f0;
+  --ts-border-strong: #cbd5e1;
+  --ts-text-primary: #0f172a;
+  --ts-text-secondary: #475569;
+  --ts-accent-primary: #2563eb;
+  --ts-badge-formula: #16a34a;
+  --ts-badge-edited: #d97706;
+  color-scheme: light;
+}
+
+html.dark {
+  --ts-bg-canvas: #0b0f19;
+  --ts-bg-surface: #0e1524;
+  --ts-bg-elevated: #111827;
+  --ts-bg-header: #162032;
+  --ts-border-subtle: #1e293b;
+  --ts-border-strong: #334155;
+  --ts-text-primary: #f1f5f9;
+  --ts-text-secondary: #94a3b8;
+  --ts-accent-primary: #3b82f6;
+  --ts-badge-formula: #22c55e;
+  --ts-badge-edited: #f59e0b;
+  color-scheme: dark;
+}
+
 html {
   scroll-behavior: smooth;
 }
@@ -12,18 +42,16 @@ body {
     sans-serif;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-  background-color: #f9fafb;
-  color: #111827;
+  background-color: var(--ts-bg-canvas);
+  color: var(--ts-text-primary);
+  margin: 0;
 }
 
-html.dark,
-html.dark body,
-body.dark {
-  background-color: #030712;
-  color: #f3f4f6;
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
 }
 
-/* Custom scrollbar — thin, macOS-like */
+/* Thin macOS-style scrollbars */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -34,49 +62,133 @@ body.dark {
 }
 
 ::-webkit-scrollbar-thumb {
-  @apply bg-gray-300 dark:bg-gray-700 rounded-full;
-  transition: background 0.2s;
+  background-color: rgba(148, 163, 184, 0.45);
+  border-radius: 9999px;
+}
+
+html.dark ::-webkit-scrollbar-thumb {
+  background-color: rgba(71, 85, 105, 0.65);
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  @apply bg-gray-400 dark:bg-gray-600;
+  background-color: rgba(100, 116, 139, 0.75);
 }
 
 ::-webkit-scrollbar-corner {
   background: transparent;
 }
 
-/* AG Grid overrides & Global Dark Mode */
+/* ==================== AG Grid 33 Light & Dark Unified Tokens ==================== */
+
 .ag-theme-alpine {
-  --ag-border-color: #e2e8f0;
-  --ag-secondary-border-color: #cbd5e1;
-  --ag-header-background-color: #f8fafc;
+  --ag-background-color: var(--ts-bg-surface);
+  --ag-foreground-color: var(--ts-text-primary);
+  --ag-data-color: var(--ts-text-primary);
+  --ag-border-color: var(--ts-border-subtle);
+  --ag-secondary-border-color: var(--ts-border-strong);
+  --ag-header-background-color: var(--ts-bg-header);
+  --ag-header-foreground-color: var(--ts-text-primary);
   --ag-odd-row-background-color: #fbfcfe;
-  --ag-row-hover-color: #f0f7ff;
+  --ag-row-hover-color: #eff6ff;
   --ag-selected-row-background-color: #dbeafe;
   --ag-font-size: 13px;
-  --ag-row-height: 36px;
-  --ag-header-height: 40px;
-  --ag-cell-horizontal-border: solid 1px #e2e8f0;
+  --ag-row-height: 34px;
+  --ag-header-height: 38px;
+  --ag-cell-horizontal-border: solid 1px var(--ts-border-subtle);
   --ag-header-column-separator-display: block;
-  --ag-header-column-separator-color: #cbd5e1;
-  --ag-header-column-separator-height: 70%;
+  --ag-header-column-separator-color: var(--ts-border-strong);
+  --ag-header-column-separator-height: 68%;
   --ag-header-column-separator-width: 1px;
 }
 
-/* Explicit Table Column Dividers (Vertical Gridlines) */
+html.dark .ag-theme-alpine,
+html.dark .ag-theme-alpine-dark,
+html.dark .ag-root-wrapper {
+  --ag-background-color: #0e1524 !important;
+  --ag-foreground-color: #f1f5f9 !important;
+  --ag-data-color: #f1f5f9 !important;
+  --ag-header-background-color: #162032 !important;
+  --ag-header-foreground-color: #e2e8f0 !important;
+  --ag-odd-row-background-color: #0f172a !important;
+  --ag-row-hover-color: rgba(30, 41, 59, 0.65) !important;
+  --ag-selected-row-background-color: rgba(37, 99, 235, 0.28) !important;
+  --ag-border-color: #1e293b !important;
+  --ag-secondary-border-color: #334155 !important;
+  --ag-cell-horizontal-border: solid 1px #1e293b !important;
+  --ag-header-column-separator-color: #334155 !important;
+  --ag-control-panel-background-color: #111827 !important;
+  --ag-modal-overlay-background-color: rgba(11, 15, 25, 0.72) !important;
+  --ag-input-background-color: #0b0f19 !important;
+  --ag-input-border-color: #334155 !important;
+  --ag-input-focus-border-color: #3b82f6 !important;
+  color-scheme: dark !important;
+}
+
+.ag-theme-alpine .ag-root-wrapper,
+.ag-theme-alpine-dark .ag-root-wrapper {
+  background-color: var(--ts-bg-surface) !important;
+  color: var(--ts-text-primary) !important;
+  border-color: var(--ts-border-subtle) !important;
+}
+
+.ag-theme-alpine .ag-body-viewport,
+.ag-theme-alpine .ag-center-cols-viewport,
+.ag-theme-alpine .ag-pinned-left-cols-container,
+.ag-theme-alpine .ag-body-horizontal-scroll-viewport,
+.ag-theme-alpine-dark .ag-body-viewport,
+.ag-theme-alpine-dark .ag-center-cols-viewport,
+.ag-theme-alpine-dark .ag-pinned-left-cols-container,
+.ag-theme-alpine-dark .ag-body-horizontal-scroll-viewport {
+  background-color: var(--ts-bg-surface) !important;
+}
+
+.ag-theme-alpine .ag-header,
+.ag-theme-alpine-dark .ag-header {
+  background-color: var(--ts-bg-header) !important;
+  border-bottom-color: var(--ts-border-subtle) !important;
+}
+
 .ag-theme-alpine .ag-header-cell,
-.ag-theme-alpine .ag-header-group-cell {
-  border-right: 1px solid #cbd5e1 !important;
+.ag-theme-alpine .ag-header-group-cell,
+.ag-theme-alpine-dark .ag-header-cell,
+.ag-theme-alpine-dark .ag-header-group-cell {
+  background-color: var(--ts-bg-header) !important;
+  color: var(--ts-text-primary) !important;
+  border-right: 1px solid var(--ts-border-strong) !important;
 }
 
-.ag-theme-alpine .ag-cell {
-  border-right: 1px solid #e2e8f0 !important;
+.ag-theme-alpine .ag-cell,
+.ag-theme-alpine-dark .ag-cell {
+  color: var(--ts-text-primary) !important;
+  border-right: 1px solid var(--ts-border-subtle) !important;
+  user-select: none;
 }
 
-/* Column resize handle. It must sit fully inside the header cell: the cell clips overflow,
-   so any part placed past the right edge is unreachable and a drag there moves the
-   neighbouring column instead of resizing. */
+.ag-theme-alpine .ag-row,
+.ag-theme-alpine-dark .ag-row {
+  background-color: var(--ts-bg-surface) !important;
+  border-bottom-color: var(--ts-border-subtle) !important;
+}
+
+.ag-theme-alpine .ag-row-odd {
+  background-color: #fbfcfe !important;
+}
+
+html.dark .ag-theme-alpine .ag-row-odd,
+html.dark .ag-theme-alpine-dark .ag-row-odd {
+  background-color: #0f172a !important;
+}
+
+.ag-theme-alpine .ag-row-hover {
+  background-color: #eff6ff !important;
+}
+
+html.dark .ag-theme-alpine .ag-row-hover,
+html.dark .ag-theme-alpine-dark .ag-row-hover {
+  background-color: rgba(30, 41, 59, 0.72) !important;
+}
+
+/* Column resize handle fully inside header cell */
 .ag-theme-alpine .ag-header-cell-resize,
 .ag-theme-alpine-dark .ag-header-cell-resize {
   cursor: ew-resize !important;
@@ -89,8 +201,8 @@ body.dark {
 .ag-theme-alpine-dark .ag-header-cell-resize::after {
   content: "" !important;
   position: absolute !important;
-  top: 10% !important;
-  bottom: 10% !important;
+  top: 12% !important;
+  bottom: 12% !important;
   right: 0 !important;
   width: 2px !important;
   background-color: transparent !important;
@@ -99,64 +211,19 @@ body.dark {
 }
 
 .ag-theme-alpine .ag-header-cell:hover .ag-header-cell-resize::after,
-.ag-theme-alpine .ag-header-cell-resize:hover::after {
-  background-color: #3b82f6 !important;
+.ag-theme-alpine .ag-header-cell-resize:hover::after,
+.ag-theme-alpine-dark .ag-header-cell:hover .ag-header-cell-resize::after,
+.ag-theme-alpine-dark .ag-header-cell-resize:hover::after {
+  background-color: var(--ts-accent-primary) !important;
   width: 3px !important;
 }
 
-/* Crisp, high-contrast SVG Filter Icon (100% reliable across Desktop WebView2 & Browser) */
-.ag-icon-filter::before {
-  content: "" !important;
-  display: inline-block !important;
-  width: 12px !important;
-  height: 12px !important;
-  background-color: currentColor !important;
-  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolygon points='22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3'%3E%3C/polygon%3E%3C/svg%3E") !important;
-  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolygon points='22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3'%3E%3C/polygon%3E%3C/svg%3E") !important;
-  mask-size: contain !important;
-  -webkit-mask-size: contain !important;
-  mask-repeat: no-repeat !important;
-  -webkit-mask-repeat: no-repeat !important;
-  mask-position: center !important;
-  -webkit-mask-position: center !important;
+.ag-column-resizing,
+.ag-column-resizing * {
+  cursor: ew-resize !important;
 }
 
-/* Filter button in column header */
-.ag-header-cell-filter-button {
-  display: inline-flex !important;
-  align-items: center !important;
-  justify-content: center !important;
-  opacity: 0.75 !important;
-  padding: 3px !important;
-  margin-left: 2px !important;
-  border-radius: 4px !important;
-  color: #475569 !important;
-  flex-shrink: 0 !important;
-  cursor: pointer !important;
-  transition: all 0.15s ease !important;
-}
-
-.ag-header-cell-filter-button:hover,
-.ag-header-cell:hover .ag-header-cell-filter-button {
-  opacity: 1 !important;
-  color: #2563eb !important;
-  background-color: rgba(59, 130, 246, 0.12) !important;
-}
-
-html.dark .ag-header-cell-filter-button,
-.dark .ag-header-cell-filter-button {
-  color: #94a3b8 !important;
-}
-
-html.dark .ag-header-cell-filter-button:hover,
-.dark .ag-header-cell-filter-button:hover,
-html.dark .ag-header-cell:hover .ag-header-cell-filter-button,
-.dark .ag-header-cell:hover .ag-header-cell-filter-button {
-  color: #60a5fa !important;
-  background-color: rgba(96, 165, 250, 0.18) !important;
-}
-
-/* Prevent header cell title truncation from cutting off filter button */
+/* Header cell layout & ellipsis */
 .ag-cell-label-container {
   display: flex !important;
   align-items: center !important;
@@ -176,174 +243,135 @@ html.dark .ag-header-cell:hover .ag-header-cell-filter-button,
   overflow: hidden !important;
   text-overflow: ellipsis !important;
   white-space: nowrap !important;
-}
-
-/* Search icon in the filter popup's text inputs; the input is padded to make room for it. */
-.ag-filter .ag-text-field-input-wrapper {
-  position: relative;
-}
-
-.ag-filter .ag-text-field-input-wrapper::before {
-  content: "";
-  position: absolute;
-  left: 9px;
-  top: 50%;
-  width: 12px;
-  height: 12px;
-  transform: translateY(-50%);
-  background-color: currentColor;
-  opacity: 0.5;
-  pointer-events: none;
-  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='m20 20-3.5-3.5'/%3E%3C/svg%3E") center / contain no-repeat;
-  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='m20 20-3.5-3.5'/%3E%3C/svg%3E") center / contain no-repeat;
-}
-
-.ag-filter input.ag-input-field-input,
-.ag-filter-menu input.ag-input-field-input,
-.ag-text-field-input-wrapper input.ag-input-field-input {
-  padding-left: 26px !important;
-  padding-right: 8px !important;
-  border-radius: 6px !important;
-}
-
-/* Keep the resize cursor everywhere while a column is being resized. */
-.ag-column-resizing,
-.ag-column-resizing * {
-  cursor: ew-resize !important;
-}
-
-/* AG Grid v33 complete dark theme overrides */
-html.dark [class*="ag-theme-"],
-html.dark .ag-root-wrapper,
-.dark [class*="ag-theme-"],
-.dark .ag-root-wrapper {
-  --ag-background-color: #0e1524 !important;
-  --ag-foreground-color: #f1f5f9 !important;
-  --ag-header-background-color: #162032 !important;
-  --ag-header-foreground-color: #e2e8f0 !important;
-  --ag-odd-row-background-color: #0b111e !important;
-  --ag-row-hover-color: #1e293b80 !important;
-  --ag-selected-row-background-color: #1d4ed850 !important;
-  --ag-border-color: #1e293b !important;
-  --ag-secondary-border-color: #334155 !important;
-  --ag-data-color: #f1f5f9 !important;
-  --ag-card-shadow: 0 1px 20px 1px black !important;
-  --ag-cell-horizontal-border: solid 1px #1e293b !important;
-  --ag-header-column-separator-display: block !important;
-  --ag-header-column-separator-color: #334155 !important;
-  --ag-header-column-separator-height: 70% !important;
-  --ag-header-column-separator-width: 1px !important;
-  color-scheme: dark !important;
-}
-
-html.dark .ag-root-wrapper,
-.dark .ag-root-wrapper {
-  background-color: #0e1524 !important;
-  color: #f1f5f9 !important;
-  border-color: #1e293b !important;
-}
-
-html.dark .ag-header,
-.dark .ag-header {
-  background-color: #162032 !important;
-  color: #e2e8f0 !important;
-  border-bottom-color: #1e293b !important;
-}
-
-html.dark .ag-header-cell,
-.dark .ag-header-cell {
-  background-color: #162032 !important;
-  color: #e2e8f0 !important;
-  border-right: 1px solid #334155 !important;
-}
-
-html.dark .ag-header-cell-text,
-.dark .ag-header-cell-text {
-  color: #e2e8f0 !important;
   font-weight: 600 !important;
 }
 
-html.dark .ag-row,
-.dark .ag-row {
-  background-color: #0e1524 !important;
-  color: #f1f5f9 !important;
-  border-bottom-color: #1e293b !important;
+/* Filter input search icon spacing (26px left pad) */
+.ts-search-input-wrap {
+  position: relative;
 }
 
-html.dark .ag-row-odd,
-.dark .ag-row-odd {
-  background-color: #0b111e !important;
+.ts-search-input-wrap input {
+  padding-left: 26px !important;
 }
 
-html.dark .ag-row-hover,
-.dark .ag-row-hover {
-  background-color: #1e293b80 !important;
+/* Inline cell editor dark/light support */
+.ag-theme-alpine .ag-cell-inline-editing,
+.ag-theme-alpine-dark .ag-cell-inline-editing {
+  background-color: var(--ts-bg-surface) !important;
+  border: 2px solid var(--ts-accent-primary) !important;
+  padding: 0 !important;
 }
 
-html.dark .ag-cell,
-.dark .ag-cell {
-  color: #f1f5f9 !important;
-  border-right: 1px solid #1e293b !important;
+.ag-theme-alpine .ag-cell-inline-editing input,
+.ag-theme-alpine-dark .ag-cell-inline-editing input {
+  background-color: var(--ts-bg-surface) !important;
+  color: var(--ts-text-primary) !important;
+  font-size: inherit !important;
+  padding: 0 8px !important;
 }
 
-html.dark .ag-header-cell:hover .ag-header-cell-resize::after,
-html.dark .ag-header-cell-resize:hover::after,
-.dark .ag-header-cell:hover .ag-header-cell-resize::after,
-.dark .ag-header-cell-resize:hover::after {
-  background-color: #60a5fa !important;
+/* ==================== 5-State Cell Visual Markers & Grid Highlights ==================== */
+
+/* Formula cell (unmodified): green upper-right corner triangle */
+.ag-theme-alpine .ts-formula-cell,
+.ag-theme-alpine-dark .ts-formula-cell {
+  background-image: linear-gradient(225deg, var(--ts-badge-formula) 5px, transparent 5px);
+  background-repeat: no-repeat;
 }
 
-html.dark .ag-paging-panel,
-html.dark .ag-status-bar,
-.dark .ag-paging-panel,
-.dark .ag-status-bar {
-  background-color: #162032 !important;
-  color: #94a3b8 !important;
-  border-top-color: #1e293b !important;
+/* Controlled edited cell: amber upper-right corner triangle (overrides green formula flag) */
+.ag-theme-alpine .ts-edited-cell,
+.ag-theme-alpine-dark .ts-edited-cell {
+  background-image: linear-gradient(225deg, var(--ts-badge-edited) 6px, transparent 6px);
+  background-repeat: no-repeat;
 }
 
-/* Global Dark Mode Dropdowns, Selects & Option Menus */
+/* Located cell (from health check / search / edit audit) */
+.ag-theme-alpine .ts-located-cell,
+.ag-theme-alpine-dark .ts-located-cell {
+  box-shadow: inset 0 0 0 2px var(--ts-accent-primary) !important;
+  background-color: rgba(59, 130, 246, 0.14) !important;
+}
+
+/* Selected active cell */
+.ag-theme-alpine .ts-selected-cell,
+.ag-theme-alpine-dark .ts-selected-cell {
+  box-shadow: inset 0 0 0 2px var(--ts-accent-primary) !important;
+}
+
+/* Rectangular drag selection range */
+.ag-theme-alpine .ts-range-cell,
+.ag-theme-alpine-dark .ts-range-cell {
+  background-color: rgba(37, 99, 235, 0.13) !important;
+}
+
+html.dark .ag-theme-alpine .ts-range-cell,
+html.dark .ag-theme-alpine-dark .ts-range-cell {
+  background-color: rgba(59, 130, 246, 0.22) !important;
+}
+
+/* Pivot Grand Total row (__is_total_row === true) */
+.ag-theme-alpine .ts-total-row,
+.ag-theme-alpine-dark .ts-total-row {
+  border-top: 2px solid var(--ts-border-strong) !important;
+  font-weight: 700 !important;
+  background-color: var(--ts-bg-elevated) !important;
+}
+
+/* Numeric right-aligned cell */
+.ts-num-cell {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Row number pinned column */
+.ts-rownum-cell {
+  background-color: var(--ts-bg-header) !important;
+  color: var(--ts-text-secondary) !important;
+  text-align: right !important;
+  font-variant-numeric: tabular-nums;
+  font-size: 12px !important;
+  border-right: 1px solid var(--ts-border-strong) !important;
+}
+
+/* Multiline cell tooltip (non-blocking) */
+.ag-theme-alpine .ag-tooltip,
+.ag-theme-alpine-dark .ag-tooltip {
+  white-space: pre-line;
+  max-width: 560px;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+  background-color: var(--ts-bg-surface);
+  color: var(--ts-text-primary);
+  border: 1px solid var(--ts-border-strong);
+  border-radius: 6px;
+  padding: 6px 8px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.16);
+}
+
+/* Native inputs & selects dark/light parity */
 html.dark select,
 html.dark option,
-html.dark optgroup,
-.dark select,
-.dark option,
-.dark optgroup {
+html.dark optgroup {
   color-scheme: dark !important;
   background-color: #111827 !important;
-  color: #f3f4f6 !important;
+  color: #f1f5f9 !important;
 }
 
-html.dark option:checked,
-.dark option:checked {
-  background-color: #2563eb !important;
-  color: #ffffff !important;
-}
-
-html.dark option:hover,
-.dark option:hover {
-  background-color: #1f2937 !important;
-}
-
-html.dark input[type="text"],
-html.dark input[type="search"],
-html.dark input[type="number"],
-.dark input[type="text"],
-.dark input[type="search"],
-.dark input[type="number"] {
+html.dark input,
+html.dark textarea {
   color-scheme: dark;
 }
 
-/* Light Mode Select & Options defaults */
 html:not(.dark) select,
 html:not(.dark) option,
 html:not(.dark) optgroup {
   color-scheme: light;
   background-color: #ffffff;
-  color: #111827;
+  color: #0f172a;
 }
 
-/* Print stylesheet */
 @media print {
   body {
     background: #ffffff !important;
@@ -356,40 +384,7 @@ html:not(.dark) optgroup {
   }
   #report-paper {
     box-shadow: none !important;
-    padding: 0 !important;
     margin: 0 !important;
     width: 100% !important;
-    min-height: auto !important;
   }
-}
-
-/* Cell located from the data health panel: stays outlined until another is located. */
-.ag-theme-alpine .ts-located-cell,
-.ag-theme-alpine-dark .ts-located-cell {
-  box-shadow: inset 0 0 0 2px #3b82f6;
-  background-color: rgba(59, 130, 246, 0.12);
-}
-
-/* A cell whose value comes from a formula: small corner mark, like Excel's comment flag. */
-.ag-theme-alpine .ts-formula-cell,
-.ag-theme-alpine-dark .ts-formula-cell {
-  background-image: linear-gradient(225deg, #10b981 4px, transparent 4px);
-  background-repeat: no-repeat;
-}
-
-/* The cell whose formula the fx bar shows. */
-.ag-theme-alpine .ts-selected-cell,
-.ag-theme-alpine-dark .ts-selected-cell {
-  box-shadow: inset 0 0 0 2px #10b981;
-}
-
-/* Cell tooltips can hold a formula and a value on separate lines; long formulas wrap.
-   They never take the pointer, so clicking down a column is not blocked by the tooltip
-   of the cell above (the formula bar is where to select and copy). */
-.ag-theme-alpine .ag-tooltip,
-.ag-theme-alpine-dark .ag-tooltip {
-  white-space: pre-line;
-  max-width: 560px;
-  overflow-wrap: anywhere;
-  pointer-events: none;
 }

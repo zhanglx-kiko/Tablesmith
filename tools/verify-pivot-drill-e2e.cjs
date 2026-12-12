@@ -123,7 +123,13 @@ async function detailRows(page, full) {
     await resetWorkspace(page);
     await setTheme(page, 'light');
     await importPaths(page, [CSV]);
-    await page.waitForSelector('.ag-center-cols-container .ag-row', { timeout: 30000 });
+    await page.waitForFunction(
+      () => {
+        const cell = document.querySelector('.ag-center-cols-container .ag-row[row-index="0"] .ag-cell[col-id="c0"]');
+        return Boolean(cell && cell.textContent && cell.textContent.trim().length > 0);
+      },
+      { timeout: 30000 },
+    );
     const sourceBefore = await page.evaluate(() => [...(document.querySelector('.ag-center-cols-container .ag-row[row-index="0"]')?.querySelectorAll('.ag-cell') ?? [])].slice(0, 6).map((c) => c.textContent.trim()).join('|'));
     await page.click('a[href="/process"]');
     await sleep(800);
@@ -157,7 +163,7 @@ async function detailRows(page, full) {
         check(`${what}: exactly the matching source rows`, ids.length === want.ids.length && ids.every((id, i) => id === want.ids[i]), `${ids.length} vs ${want.ids.length}`);
       }
       check(`${what}: pivot value equals the oracle sum`, Math.abs(Number(cell.text.replace(/,/g, '')) - want.sum) < 1e-6 * want.sum, `cell ${cell.text} / oracle ${want.sum}`);
-      check(`${what}: summary states the row count`, got.summary?.includes(`${want.ids.length} 行`), `${got.title} | ${got.summary}`);
+      check(`${what}: summary states the row count`, got.summary?.replace(/,/g, '').includes(`${want.ids.length} 行`), `${got.title} | ${got.summary}`);
       if (what === 'body cell') await page.screenshot({ path: path.join(OUT, '01_detail_light.png') });
       if (what === 'grand total') break;
       await page.keyboard.press('Escape');
@@ -178,14 +184,23 @@ async function detailRows(page, full) {
     const west = await findCell(page, null, 'West', 'Marketplace');
     const opened = west !== null && (await doubleClick(page, west.rowIndex, west.colId)) && (await page.$('[data-testid="pivot-detail"]')) !== null;
     const westSummary = opened ? (await detailRows(page, false)).summary : '';
-    check('dark mode: West x Marketplace detail', opened && westSummary.includes(`${oracle('West', 'Marketplace').ids.length} 行`), westSummary);
+    check('dark mode: West x Marketplace detail', opened && westSummary.replace(/,/g, '').includes(`${oracle('West', 'Marketplace').ids.length} 行`), westSummary);
     await page.screenshot({ path: path.join(OUT, '02_detail_dark.png') });
 
     // Save the detail as a sheet (the dialog's button, not the toolbar's).
     await page.evaluate(() => [...document.querySelectorAll('[data-testid="pivot-detail"] button')].find((b) => b.textContent.includes('另存为新工作表'))?.click());
     await sleep(800);
-    const saved = await page.evaluate(() => [...document.querySelectorAll('select option')].find((o) => o.textContent.includes('明细(region=West'))?.textContent ?? null);
-    const savedRows = await page.evaluate(() => [...document.querySelectorAll('span')].find((x) => x.textContent.includes('当前预览'))?.querySelector('strong')?.textContent);
+    const saved = await page.evaluate(() => [...document.querySelectorAll('select option')].find((o) => o.textContent.includes('明细_') || o.textContent.includes('明细(region=West'))?.textContent ?? null);
+    await page.evaluate(() => {
+      const sel = document.querySelectorAll('header select')[1];
+      const opt = sel && [...sel.options].find((o) => o.textContent.includes('明细_'));
+      if (sel && opt) {
+        Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(sel, opt.value);
+        sel.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+    });
+    await sleep(600);
+    const savedRows = await page.evaluate(() => [...document.querySelectorAll('span')].find((x) => x.textContent.includes('当前预览'))?.querySelector('strong')?.textContent?.replace(/,/g, ''));
     check('detail saved as a new sheet', saved !== null && (await page.$('[data-testid="pivot-detail"]')) === null && Number(savedRows) === oracle('West', 'Marketplace').ids.length, `${saved} / ${savedRows} rows`);
     await page.screenshot({ path: path.join(OUT, '03_saved_dark.png') });
 
@@ -195,8 +210,8 @@ async function detailRows(page, full) {
     await sleep(800);
     const sourceAfter = await page.evaluate(() => [...(document.querySelector('.ag-center-cols-container .ag-row[row-index="0"]')?.querySelectorAll('.ag-cell') ?? [])].slice(0, 6).map((c) => c.textContent.trim()).join('|'));
     await page.screenshot({ path: path.join(OUT, '04_source.png') });
-    const footer = await page.evaluate(() => [...document.querySelectorAll('span')].find((x) => x.textContent.trim().startsWith('共') && x.querySelector('strong'))?.textContent.replace(/\s+/g, ''));
-    check('source table unchanged', Boolean(sourceBefore) && sourceBefore === sourceAfter && footer === '共8640行×15列', `${footer}; first row ${sourceAfter?.slice(0, 30)}`);
+    const footer = await page.evaluate(() => [...document.querySelectorAll('span')].find((x) => x.textContent.trim().startsWith('共') && x.querySelector('strong'))?.textContent.replace(/[\s,]/g, ''));
+    check('source table unchanged', Boolean(sourceBefore) && sourceBefore === sourceAfter && (footer === '共8640行·15列' || footer === '共8640行×15列'), `${footer}; first row ${sourceAfter?.slice(0, 30)}`);
     check('no page errors', errors.length === 0, errors.slice(0, 3).join(' | '));
   } finally {
     await close();

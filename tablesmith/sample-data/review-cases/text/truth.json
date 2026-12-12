@@ -1,0 +1,256 @@
+{
+  "description": "合成业务样本。dataRows 包含逻辑数据记录，行号从 1 起，不含表头。columns 为表头或展开后的逻辑字段。",
+  "encoding": "UTF-8 without BOM; LF",
+  "files": {
+    "billing-lines.csv": {
+      "dataRows": 4,
+      "columns": [
+        "单据流水",
+        "商品编码",
+        "数量",
+        "单价",
+        "金额",
+        "记账日期",
+        "已核对"
+      ],
+      "expected": {
+        "amountSum": "39.30",
+        "quantitySum": 5,
+        "rawAmounts": [
+          "39.00",
+          "19.50",
+          "-19.50",
+          "0.30"
+        ],
+        "row1": {
+          "单据流水": "0000000000000000001",
+          "商品编码": "00017",
+          "数量": "2",
+          "单价": "19.50",
+          "金额": "39.00",
+          "记账日期": "2024-02-29",
+          "已核对": "TRUE"
+        },
+        "row2LongId": "9223372036854775807"
+      },
+      "sha256": "5151d83a100ff39c36735d1e7497ffbe8b6535031e8921b2274d795444871314"
+    },
+    "delivery-notes.tsv": {
+      "dataRows": 4,
+      "columns": [
+        "delivery_id",
+        "站点",
+        "交接说明",
+        "月台",
+        "签收件数"
+      ],
+      "expected": {
+        "signedQuantitySum": 6,
+        "instructionsByDataRow": [
+          "箱内附签收联, 标记为 \"cold\"",
+          "第一行核对封条\n第二行交值班员",
+          "区域 A\t货梯 2",
+          ""
+        ],
+        "emptyDockAtDataRow": 2,
+        "zeroQuantityAtDataRow": 3,
+        "physicalLinesIncludingHeader": 6
+      },
+      "sha256": "2bf90c1d4629e6221ced6f2deab3a20253fc2134c687c29f1c9bc24edcccbc31"
+    },
+    "parcel-events.jsonl": {
+      "dataRows": 4,
+      "columns": [
+        "event_id",
+        "stage",
+        "parcel.tracking",
+        "parcel.route.origin",
+        "parcel.route.dest",
+        "declared_amount",
+        "delivered",
+        "pod"
+      ],
+      "expected": {
+        "amountSum": "124.55",
+        "rawAmountTokens": [
+          "19.50",
+          "0.00",
+          "105.05",
+          null
+        ],
+        "missingPodDataRows": [
+          1,
+          2
+        ],
+        "nullPodDataRow": 4,
+        "deliveredIds": [
+          "EV-003"
+        ],
+        "firstTracking": "0000000000000000101"
+      },
+      "sha256": "fc1a222c8abceff84816f498777ecc3f66cc38165df490a26bb8a63c7a4b44bc"
+    },
+    "warehouse-receipts.xml": {
+      "dataRows": 3,
+      "columns": [
+        "id",
+        "sku",
+        "lot",
+        "qty@unit",
+        "qty"
+      ],
+      "expected": {
+        "receiptIds": [
+          "IN-001",
+          "IN-002",
+          "IN-003"
+        ],
+        "skuByDataRow": [
+          "00017",
+          "00092",
+          "00017"
+        ],
+        "lotByDataRow": [
+          "东区 & 西区",
+          "架位 <B>",
+          ""
+        ],
+        "quantitySum": 7,
+        "unit": "箱"
+      },
+      "sha256": "0ff21e3f8c5acebf84f49b1ca95c868fa580cf02b41bbbbbc8ebd6c2652b4f68"
+    },
+    "dispatch-shifts.yaml": {
+      "dataRows": 3,
+      "columns": [
+        "shift_id",
+        "hub",
+        "priority",
+        "handover",
+        "packages"
+      ],
+      "expected": {
+        "packageSum": 11,
+        "shiftIds": [
+          "00041",
+          "00042",
+          "00043"
+        ],
+        "priorities": [
+          "ON",
+          "OFF",
+          "ON"
+        ],
+        "firstHandover": "核对温控单\nCheck seal",
+        "secondHandover": ""
+      },
+      "sha256": "fd1725f69d5e175f4282b3ecea47988eb2f2ab1c615dcf4764ea32337066009e"
+    },
+    "stock-before.csv": {
+      "dataRows": 6,
+      "columns": [
+        "门店",
+        "SKU",
+        "数量",
+        "锁定数量",
+        "库位"
+      ],
+      "expected": {
+        "quantitySumIncludingDuplicateRows": 30,
+        "lockedSumIncludingDuplicateRows": 4
+      },
+      "sha256": "9a03c9f13ce1fef14ff50df166d049a45807e42f7ee1c496662256a27f4e75bd"
+    },
+    "stock-after.csv": {
+      "dataRows": 6,
+      "columns": [
+        "SKU",
+        "门店",
+        "库位",
+        "锁定数量",
+        "数量"
+      ],
+      "expected": {
+        "quantitySumIncludingDuplicateRows": 26,
+        "lockedSumIncludingDuplicateRows": 3
+      },
+      "sha256": "42e4897dd34eb43bde6b705db7daecf72850d9de7e15783861415b5402e8702e"
+    }
+  },
+  "compare": {
+    "baseline": "stock-before.csv",
+    "target": "stock-after.csv",
+    "keyColumns": [
+      "门店",
+      "SKU"
+    ],
+    "compareColumns": [
+      "数量",
+      "锁定数量",
+      "库位"
+    ],
+    "rule": "按字段名匹配。重复复合键先隔离，唯一键再逐字段对比。",
+    "byStatus": {
+      "unchanged": [
+        [
+          "东店",
+          "A-001"
+        ],
+        [
+          "南店",
+          "D-004"
+        ]
+      ],
+      "removed": [
+        [
+          "东店",
+          "B-002"
+        ]
+      ],
+      "added": [
+        [
+          "北店",
+          "B-002"
+        ]
+      ],
+      "duplicateBaseline": [
+        {
+          "key": [
+            "北店",
+            "C-003"
+          ],
+          "dataRows": [
+            5,
+            6
+          ]
+        }
+      ],
+      "modified": [
+        {
+          "key": [
+            "西店",
+            "A-001"
+          ],
+          "fields": {
+            "数量": {
+              "before": "7",
+              "after": "9"
+            }
+          }
+        }
+      ],
+      "duplicateTarget": [
+        {
+          "key": [
+            "西店",
+            "F-006"
+          ],
+          "dataRows": [
+            5,
+            6
+          ]
+        }
+      ]
+    }
+  }
+}

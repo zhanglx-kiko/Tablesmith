@@ -14,7 +14,6 @@ const { launchDesktopApp, importPaths, resetWorkspace, setTheme, ROOT } = requir
 const MODEL = 'D:/tmp/excel/Financial_BP_Rolling_Forecast.xlsx';
 const CSV = 'D:/tmp/excel/sales_detail.csv';
 const OUT = path.join(ROOT, 'screenshots', 'steps_e2e');
-const SAVE_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'tablesmith-steps-'));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const results = [];
 const check = (name, ok, detail = '') => {
@@ -73,14 +72,13 @@ function distinctInCsv(file, column) {
 (async () => {
   for (const f of [MODEL, CSV]) if (!fs.existsSync(f)) throw new Error(`missing ${f}`);
   fs.mkdirSync(OUT, { recursive: true });
-  const { page, close } = await launchDesktopApp();
+  const { page, close, exportDir: SAVE_DIR } = await launchDesktopApp();
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
   try {
     await resetWorkspace(page);
     await setTheme(page, 'light');
-    await page.evaluate((dir) => localStorage.setItem('tablesmith_last_export_dir', dir), SAVE_DIR);
     await importPaths(page, [MODEL, CSV]);
     await page.waitForFunction(() => document.querySelectorAll('[aria-label^="关闭数据源"]').length >= 2, { timeout: 60000 });
     await sleep(800);
@@ -107,7 +105,7 @@ function distinctInCsv(file, column) {
     });
     await sleep(300);
     await clickText(page, '执行去重');
-    await clickText(page, '删列');
+    await clickText(page, '删除列');
     await page.evaluate(() => {
       const label = [...document.querySelectorAll('label')].find((l) => l.textContent.trim() === 'currency_code');
       label?.querySelector('input')?.click();
@@ -115,7 +113,7 @@ function distinctInCsv(file, column) {
     await sleep(300);
     await clickText(page, '删除所选');
     let labels = await stepLabels(page);
-    check('four steps recorded in order', labels.length === 4 && labels[0].includes('去除首尾空格') && labels[2].includes('list_price_usd') && labels[3].includes('currency_code'), labels.join(' | '));
+    check('four steps recorded in order', labels.length === 4 && (labels[0].includes('首尾') || labels[0].includes('修剪')) && labels[2].includes('list_price_usd') && labels[3].includes('currency_code'), labels.join(' | '));
     const deduped = await preview(page);
     check('dedupe really dropped rows (oracle: distinct prices in the raw CSV)', deduped.rows === expectedRows && expectedRows > 1 && expectedRows < 8640, `${deduped.rows} vs ${expectedRows}`);
     await page.screenshot({ path: path.join(OUT, '01_recorded.png') });
@@ -131,7 +129,7 @@ function distinctInCsv(file, column) {
     const saved = fs.readdirSync(SAVE_DIR).filter((f) => f.endsWith('.tablesmith-steps.json'));
     check('step file saved', saved.length === 1, saved.join(','));
     const recipe = saved.length ? JSON.parse(fs.readFileSync(path.join(SAVE_DIR, saved[0]), 'utf8')) : null;
-    check('saved file holds the three steps', recipe?.version === 1 && recipe.steps.map((s) => s.op).join(',') === 'trim,removeEmptyRows,dedupe' && recipe.steps[2].columns?.[0] === 'list_price_usd', JSON.stringify(recipe?.steps));
+    check('saved file holds the three steps', recipe?.version === 1 && recipe.steps.map((s) => s.type).join(',') === 'trim,removeEmptyRows,dedupe' && recipe.steps[2].cols?.[0] === 'list_price_usd', JSON.stringify(recipe?.steps));
 
     // Switch to the CSV: the panel offers the recorded steps.
     await selectByLabel(page, '数据文件', 'sales_detail.csv');
@@ -152,7 +150,6 @@ function distinctInCsv(file, column) {
     check('no page errors', errors.length === 0, errors.slice(0, 3).join(' | '));
   } finally {
     await close();
-    fs.rmSync(SAVE_DIR, { recursive: true, force: true });
   }
   const failed = results.filter((r) => !r.ok).length;
   console.log(`\n${results.length - failed}/${results.length} checks passed; screenshots in ${OUT}`);

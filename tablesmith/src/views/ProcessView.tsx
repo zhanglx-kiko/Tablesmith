@@ -1,1837 +1,2115 @@
-import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import {
-  Sparkles,
-  Filter,
+  BarChart3,
   Calculator,
-  Trash2,
+  Check,
+  Filter,
+  FolderOpen,
+  GitCompare,
+  Loader2,
+  Play,
+  Plus,
   RotateCcw,
   Save,
-  PlusCircle,
-  FileSpreadsheet,
-  ShieldCheck,
-  GitMerge,
-  Grid3X3,
-  ArrowUpDown,
-  Layers,
-  Percent,
-  SlidersHorizontal,
-  BarChart3,
-  Download,
+  Shield,
+  Sparkles,
+  Table2,
+  Trash2,
+  Undo2,
 } from 'lucide-react';
-import { useDataStore } from '../store/useDataStore';
-import DataTable from '../components/DataTable';
-import EmptyDataState from '../components/EmptyDataState';
-import ExportModal from '../components/ExportModal';
-import PivotDetailModal from '../components/PivotDetailModal';
-import StepsPanel, { type AppliedStep, type CarriedSteps } from '../components/StepsPanel';
-import { open } from '@tauri-apps/plugin-dialog';
-import { invoke } from '@tauri-apps/api/core';
-import type { ReadFileResponse } from '../services/import';
-import type { SheetData } from '../types';
-import { exportFile, saveExport, type ExportContent } from '../services/fileService';
-import { pickDefaultColumns } from '../utils/sheetColumns';
-import { CompareError, compareSheets, compareToSheet, type CompareResult } from '../services/compareService';
+import ConfirmDialog from '../components/common/ConfirmDialog';
+import EmptyDataState from '../components/common/EmptyDataState';
+import VirtualDataGrid, { type VirtualDataGridHandle } from '../components/grid/VirtualDataGrid';
+import PivotDrillModal from '../components/modals/PivotDrillModal';
 import {
-  RecipeError,
-  describeStep,
-  parseRecipe,
-  runRecipe,
-  serializeRecipe,
-  type RecipeStep,
-} from '../services/recipeService';
+  applyStep,
+  closeTempSheet,
+  commitStepsToSheet,
+  compareSheets,
+  getSheetSteps,
+  joinOrUnionSheets,
+  pickExportDir,
+  pivotDrillDetail,
+  previewExpression,
+  queryColumnDistinctValues,
+  readRecipeFile,
+  replayRecipe,
+  resetSteps,
+  saveResultAsSheet,
+  saveTextArtifact,
+  undoStep,
+  unpackAppError,
+  workspaceSetActive,
+} from '../ipc/client';
+import { createTaskId } from '../ipc/progress';
+import { useCancelableTask } from '../hooks/useCancelableTask';
+import { useGlobalShortcuts } from '../hooks/useGlobalShortcuts';
 import {
-  removeDuplicates,
-  removeEmptyRows,
-  trimWhitespace,
-  filterRows,
-  addComputedColumn,
-  deleteColumns,
-  maskColumnData,
-  joinSheets,
-  unionSheets,
-  type FilterCondition,
-  type FilterOperator,
-  type ComputedColumnConfig,
-  type MaskType,
-} from '../services/dataProcessService';
-import {
-  generatePivotTable,
-  pivotCellDetail,
-  type PivotCellDetail,
-  type PivotAggType,
-  type PivotValueMode,
-  type PivotSortOrder,
-} from '../services/pivotTableService';
+  selectActiveDataset,
+  selectActiveSheet,
+  useDataStore,
+} from '../store/useDataStore';
+import type {
+  DiffOrJoinSummary,
+  DrillColTarget,
+  DrillRowTarget,
+  FilterOperator,
+  MaskStrategy,
+  PageRow,
+  PivotMetric,
+  PivotPreFilter,
+  PivotSortBy,
+  PreviewExpressionResult,
+  Recipe,
+  RecipeStep,
+  SheetMeta,
+  SheetStepsState,
+} from '../types';
+
+type ToolTab = 'clean' | 'filter' | 'expr' | 'mask' | 'pivot' | 'compare';
+
+function joinPath(dir: string, fileName: string): string {
+  const clean = dir.replace(/[/\\]+$/, '');
+  const sep = clean.includes('\\') ? '\\' : '/';
+  return `${clean}${sep}${fileName}`;
+}
+
+const FILTER_OPS: ReadonlyArray<{ value: FilterOperator; label: string }> = [
+  { value: 'contains', label: '包含' },
+  { value: 'not_contains', label: '不包含' },
+  { value: 'eq', label: '等于' },
+  { value: 'neq', label: '不等于' },
+  { value: 'gt', label: '大于' },
+  { value: 'gte', label: '大于等于' },
+  { value: 'lt', label: '小于' },
+  { value: 'lte', label: '小于等于' },
+  { value: 'is_empty', label: '为空' },
+  { value: 'not_empty', label: '不为空' },
+];
 
 const ProcessView: React.FC = () => {
   const navigate = useNavigate();
-  const { files, activeFileIndex, activeSheetIndex, setActiveFile, setActiveSheet, updateSheet, addSheetToFile, showToast: showGlobalToast } =
-    useDataStore();
+  const datasets = useDataStore((s) => s.datasets);
+  const activeDatasetIndex = useDataStore((s) => s.activeDatasetIndex);
+  const activeSheetIndex = useDataStore((s) => s.activeSheetIndex);
+  const activeDataset = useDataStore(selectActiveDataset);
+  const activeSheet = useDataStore(selectActiveSheet);
+  const valueMode = useDataStore((s) => s.valueMode);
+  const setActiveSelection = useDataStore((s) => s.setActiveSelection);
+  const updateSheetMeta = useDataStore((s) => s.updateSheetMeta);
+  const appendSheetToDataset = useDataStore((s) => s.appendSheetToDataset);
+  const pendingStepTemplate = useDataStore((s) => s.pendingStepTemplate);
+  const setPendingStepTemplate = useDataStore((s) => s.setPendingStepTemplate);
+  const lastRecordedRecipe = useDataStore((s) => s.lastRecordedRecipe);
+  const setLastRecordedRecipe = useDataStore((s) => s.setLastRecordedRecipe);
+  const lastExportDir = useDataStore((s) => s.lastExportDir);
+  const setLastExportDir = useDataStore((s) => s.setLastExportDir);
+  const setActiveProgress = useDataStore((s) => s.setActiveProgress);
+  const pushToast = useDataStore((s) => s.pushToast);
 
-  const activeFile = files[activeFileIndex] ?? null;
-  const originalSheet = activeFile?.sheets[activeSheetIndex] ?? null;
+  const opTask = useCancelableTask();
+  const gridRef = useRef<VirtualDataGridHandle | null>(null);
 
-  // Staging processed sheet data for live preview
-  const [workingSheet, setWorkingSheet] = useState<SheetData | null>(originalSheet);
-  const [activeTab, setActiveTab] = useState<'clean' | 'filter' | 'compute' | 'pivot' | 'mask' | 'join' | 'columns'>('clean');
-  const [isConfirmOverwriteOpen, setIsConfirmOverwriteOpen] = useState(false);
+  const [toolTab, setToolTab] = useState<ToolTab>('clean');
+  const [stepsState, setStepsState] = useState<SheetStepsState | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [overwriteConfirmOpen, setOverwriteConfirmOpen] = useState(false);
+  const [carriedDismissedFor, setCarriedDismissedFor] = useState<string | null>(null);
 
-  /** Steps applied to workingSheet since it was last reset, oldest first. */
-  const [steps, setSteps] = useState<AppliedStep[]>([]);
-  const [carried, setCarried] = useState<CarriedSteps | null>(null);
-  const sheetKeyRef = useRef(`${activeFileIndex}:${activeSheetIndex}`);
-  /** Latest steps, read when the sheet changes (state updaters must stay pure). */
-  const stepsRef = useRef<AppliedStep[]>([]);
-  useEffect(() => {
-    stepsRef.current = steps;
-  }, [steps]);
+  // Preserve source headers before the last pivot so iterative pivot tuning stays clean
+  const [pivotSourceHeaders, setPivotSourceHeaders] = useState<string[]>([]);
 
-  // Esc closes the overwrite confirmation modal.
-  useEffect(() => {
-    if (!isConfirmOverwriteOpen) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setIsConfirmOverwriteOpen(false);
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [isConfirmOverwriteOpen]);
+  // --- Tab 1: Clean drafts ---
+  const [dedupeCol, setDedupeCol] = useState('__ALL__');
+  const [showDeleteCols, setShowDeleteCols] = useState(false);
+  const [deleteSelectedCols, setDeleteSelectedCols] = useState<string[]>([]);
+  const [replaceCol, setReplaceCol] = useState('');
+  const [replaceFind, setReplaceFind] = useState('');
+  const [replaceWith, setReplaceWith] = useState('');
+  const [replaceCase, setReplaceCase] = useState(false);
+  const [splitCol, setSplitCol] = useState('');
+  const [splitDelim, setSplitDelim] = useState('-');
+  const [splitNewCols, setSplitNewCols] = useState('拆分1,拆分2');
+  const [fillCol, setFillCol] = useState('');
+  const [fillStrategy, setFillStrategy] = useState<'drop_row' | 'default_value'>('default_value');
+  const [fillDefault, setFillDefault] = useState('0');
 
-  // Drill-down and iterative pivot tuning: while the table shows a pivot result,
-  // `pivotSource` is the table the pivot step ran on.
-  const lastStep = steps[steps.length - 1];
-  const pivotStep = lastStep?.step?.op === 'pivot' && lastStep.sheet === workingSheet ? lastStep : null;
-  const pivotSource = pivotStep ? (steps.length > 1 ? steps[steps.length - 2].sheet : originalSheet) : null;
-  const pivotInputSheet = pivotSource ?? workingSheet;
+  // --- Tab 2: Composite Filter drafts ---
+  const [filterLogic, setFilterLogic] = useState<'AND' | 'OR'>('AND');
+  const [filterRules, setFilterRules] = useState<
+    Array<{ col: string; op: FilterOperator; value: string }>
+  >([]);
 
-  // Sync working sheet when selected file/sheet changes. Switching to another sheet
-  // offers the recorded steps for replay there; saving over the same sheet just bakes
-  // them in.
-  useEffect(() => {
-    const key = `${activeFileIndex}:${activeSheetIndex}`;
-    const prevKey = sheetKeyRef.current;
-    sheetKeyRef.current = key;
-    const prev = stepsRef.current;
-    if (key !== prevKey && prev.length > 0 && prev.every((x) => x.step !== null)) {
-      const [f, sh] = prevKey.split(':').map(Number);
-      setCarried({ from: files[f]?.sheets[sh]?.name ?? '上一个工作表', steps: prev.map((x) => x.step as RecipeStep) });
-    }
-    setSteps([]);
-    setWorkingSheet(originalSheet);
-    setDedupCol('__ALL__');
-    setFilterConditions([]);
-    setSelectedColsToDelete([]);
-    setCompareSummary(null);
-    setPivotSubRow('__NONE__');
-    setPivotCol('__NONE__');
-    setPivotFilterField('__NONE__');
-    setPivotFilterVal('__ALL__');
-    setPivotDetail(null);
-  }, [originalSheet]);
+  // --- Tab 3: AST Expression drafts ---
+  const [exprNewCol, setExprNewCol] = useState('计算列');
+  const [exprText, setExprText] = useState('');
+  const [exprPreview, setExprPreview] = useState<PreviewExpressionResult | null>(null);
 
-  /** Show a step's result and add it to the step list. */
-  const record = (step: RecipeStep | null, result: SheetData, label?: string) => {
-    if (!workingSheet) return;
-    setSteps((prev) => [
-      ...prev,
-      { step, label: label ?? (step ? describeStep(step) : ''), rowsBefore: workingSheet.rows.length, rowsAfter: result.rows.length, sheet: result },
-    ]);
-    setWorkingSheet(result);
-  };
+  // --- Tab 4: Mask drafts ---
+  const [maskCol, setMaskCol] = useState('');
+  const [maskStrategy, setMaskStrategy] = useState<MaskStrategy>('phone');
 
-  const handleUndoStep = () => {
-    setSteps((prev) => {
-      const next = prev.slice(0, -1);
-      setWorkingSheet(next.length ? next[next.length - 1].sheet : originalSheet);
-      showToast(prev.length ? `已撤销：${prev[prev.length - 1].label}` : '没有可撤销的步骤');
-      return next;
-    });
-  };
+  // --- Tab 5: Pivot drafts ---
+  const [pivotRow1, setPivotRow1] = useState('');
+  const [pivotRow2, setPivotRow2] = useState('');
+  const [pivotColDim, setPivotColDim] = useState('');
+  const [pivotMetrics, setPivotMetrics] = useState<PivotMetric[]>([
+    { id: 'm1', valueField: '', aggType: 'sum', valueMode: 'raw' },
+  ]);
+  const [pivotSortKind, setPivotSortKind] = useState<PivotSortBy['kind']>('default');
+  const [pivotShowRowTotals, setPivotShowRowTotals] = useState(true);
+  const [pivotShowColTotals, setPivotShowColTotals] = useState(true);
+  const [slicerCol, setSlicerCol] = useState('');
+  const [slicerSearch, setSlicerSearch] = useState('');
+  const [slicerCandidates, setSlicerCandidates] = useState<string[]>([]);
+  const [pivotPreFilters, setPivotPreFilters] = useState<PivotPreFilter[]>([]);
 
-  /** Run recipe steps on the current table, appending each to the step list. */
-  const replaySteps = (recipeSteps: RecipeStep[], source: string) => {
-    if (!workingSheet) return;
-    try {
-      const { log } = runRecipe(workingSheet, recipeSteps);
-      setSteps((prev) => [
-        ...prev,
-        ...log.map((l) => ({ step: l.step, label: describeStep(l.step), rowsBefore: l.rowsBefore, rowsAfter: l.rowsAfter, sheet: l.sheet })),
-      ]);
-      setWorkingSheet(log[log.length - 1]?.sheet ?? workingSheet);
-      showGlobalToast({ type: 'success', title: `已按${source}执行 ${log.length} 个步骤`, message: `${workingSheet.rows.length} 行 → ${log[log.length - 1]?.rowsAfter ?? workingSheet.rows.length} 行` });
-    } catch (err) {
-      showGlobalToast({ type: 'error', title: '无法执行这些步骤', message: err instanceof RecipeError ? `${err.message}。当前表没有被修改。` : String(err) });
-    }
-  };
+  // Pivot drill-down modal
+  const [drillModal, setDrillModal] = useState<{
+    open: boolean;
+    label: string;
+    resultSheet: SheetMeta | null;
+  }>({ open: false, label: '', resultSheet: null });
 
-  const handleSaveSteps = async () => {
-    if (!workingSheet || !originalSheet || steps.length === 0 || steps.some((x) => x.step === null)) return;
-    const recipe = { version: 1 as const, name: `${originalSheet.name} 处理步骤`, sourceHeaders: originalSheet.headers, steps: steps.map((x) => x.step as RecipeStep) };
-    try {
-      const fileName = `${originalSheet.name.replace(/[\\/:*?"<>|]/g, '_')}_处理步骤.tablesmith-steps.json`;
-      const res = await saveExport(fileName, serializeRecipe(recipe), { name: '表匠处理步骤', extensions: ['json'] });
-      if (res.saved) showGlobalToast({ type: 'success', title: `已保存 ${steps.length} 个步骤`, message: `已保存至: ${res.path ?? res.fileName}`, path: res.path });
-    } catch (err) {
-      showGlobalToast({ type: 'error', title: '保存步骤失败', message: err instanceof Error ? err.message : String(err) });
-    }
-  };
-
-  const handleLoadSteps = async () => {
-    const picked = await open({ multiple: false, directory: false, title: '选择处理步骤文件', filters: [{ name: '表匠处理步骤', extensions: ['json'] }] });
-    if (!picked || typeof picked !== 'string') return;
-    try {
-      const response = await invoke<ReadFileResponse>('read_file_data', { path: picked });
-      if (response.kind !== 'text') throw new RecipeError('不是表匠的处理步骤文件', -1);
-      replaySteps(parseRecipe(response.text).steps, '步骤文件');
-    } catch (err) {
-      showGlobalToast({ type: 'error', title: '无法读取步骤文件', message: err instanceof Error ? err.message : String(err) });
-    }
-  };
-
-  const showToast = (msg: string, type: 'success' | 'info' = 'success') => {
-    showGlobalToast({ type, title: msg, duration: 2800 });
-  };
-
-  // ---------------- Clean state ----------------
-  const [dedupCol, setDedupCol] = useState<string>('__ALL__');
-
-  const handleRemoveDuplicates = () => {
-    if (!workingSheet) return;
-    const keyCols = dedupCol === '__ALL__' ? undefined : [dedupCol];
-    const { result, removedCount } = removeDuplicates(workingSheet, keyCols);
-    record(keyCols ? { op: 'dedupe', columns: keyCols } : { op: 'dedupe' }, result);
-    showToast(`已去除 ${removedCount} 行重复数据`);
-  };
-
-  const handleRemoveEmpty = () => {
-    if (!workingSheet) return;
-    const { result, removedCount } = removeEmptyRows(workingSheet);
-    record({ op: 'removeEmptyRows' }, result);
-    showToast(`已清除 ${removedCount} 行空数据`);
-  };
-
-  const handleTrimWhitespace = () => {
-    if (!workingSheet) return;
-    const result = trimWhitespace(workingSheet);
-    record({ op: 'trim' }, result);
-    showToast('已修剪所有单元格首尾空格');
-  };
-
-  // ---------------- Filter state ----------------
-  const [filterConditions, setFilterConditions] = useState<FilterCondition[]>([]);
-  const [matchType, setMatchType] = useState<'all' | 'any'>('all');
-
-  const addFilterRule = () => {
-    if (!workingSheet || workingSheet.headers.length === 0) return;
-    const newCond: FilterCondition = {
-      id: Math.random().toString(36).substring(7),
-      column: workingSheet.headers[0],
-      operator: 'contains',
-      value: '',
-    };
-    setFilterConditions((prev) => [...prev, newCond]);
-  };
-
-  const updateFilterRule = (id: string, updates: Partial<FilterCondition>) => {
-    setFilterConditions((prev) =>
-      prev.map((c) => (c.id === id ? { ...c, ...updates } : c)),
-    );
-  };
-
-  const removeFilterRule = (id: string) => {
-    setFilterConditions((prev) => prev.filter((c) => c.id !== id));
-  };
-
-  const handleApplyFilter = () => {
-    if (!workingSheet) return;
-    const { result, matchCount } = filterRows(workingSheet, filterConditions, matchType);
-    record(
-      { op: 'filter', match: matchType, conditions: filterConditions.map(({ column, operator, value }) => ({ column, operator, value })) },
-      result,
-    );
-    showToast(`筛选完成，保留 ${matchCount} 行符合条件的数据`);
-  };
-
-  // ---------------- Compute state ----------------
-  const [newColName, setNewColName] = useState('');
-  const [computeType, setComputeType] = useState<'calc' | 'combine'>('calc');
-  const [computeColA, setComputeColA] = useState('');
-  const [computeColB, setComputeColB] = useState('');
-  const [calcOperator, setCalcOperator] = useState<'+' | '-' | '*' | '/'>('+');
-  const [combineSep, setCombineSep] = useState(' - ');
-
-  useEffect(() => {
-    if (workingSheet && workingSheet.headers.length > 0) {
-      const defaults = pickDefaultColumns(workingSheet);
-      setComputeColA((prev) =>
-        prev && workingSheet.headers.includes(prev)
-          ? prev
-          : (defaults.measures[0] ?? workingSheet.headers[0]),
-      );
-      setComputeColB((prev) =>
-        prev && workingSheet.headers.includes(prev)
-          ? prev
-          : (defaults.measures[1] ?? workingSheet.headers[1] ?? workingSheet.headers[0]),
-      );
-    }
-  }, [workingSheet]);
-
-  const handleAddComputedColumn = () => {
-    if (!workingSheet || !newColName.trim()) {
-      showToast('请输入新列名称', 'info');
-      return;
-    }
-    if (workingSheet.headers.includes(newColName.trim())) {
-      showToast('列名已存在，请使用其他名称', 'info');
-      return;
-    }
-
-    const config: ComputedColumnConfig =
-      computeType === 'calc'
-        ? {
-            name: newColName.trim(),
-            type: 'calc',
-            colA: computeColA,
-            colB: computeColB,
-            operator: calcOperator,
-          }
-        : {
-            name: newColName.trim(),
-            type: 'combine',
-            colA: computeColA,
-            colB: computeColB,
-            separator: combineSep,
-          };
-
-    const result = addComputedColumn(workingSheet, config);
-    record({ op: 'compute', config }, result);
-    setNewColName('');
-    showToast(`成功添加计算列：${config.name}`);
-  };
-
-  // ---------------- Pivot Table state ----------------
-  const [pivotRow, setPivotRow] = useState<string>('');
-  const [pivotSubRow, setPivotSubRow] = useState<string>('__NONE__');
-  const [pivotCol, setPivotCol] = useState<string>('__NONE__');
-  const [pivotVal, setPivotVal] = useState<string>('');
-  const [pivotAgg, setPivotAgg] = useState<PivotAggType>('sum');
-  const [pivotValueMode, setPivotValueMode] = useState<PivotValueMode>('raw');
-  const [pivotFilterField, setPivotFilterField] = useState<string>('__NONE__');
-  const [pivotFilterVal, setPivotFilterVal] = useState<string>('__ALL__');
-  const [pivotSort, setPivotSort] = useState<PivotSortOrder>('default');
-  const [pivotShowRowTotal, setPivotShowRowTotal] = useState<boolean>(true);
-  const [pivotShowColTotal, setPivotShowColTotal] = useState<boolean>(true);
-
-  useEffect(() => {
-    if (!pivotInputSheet || pivotInputSheet.headers.length === 0) return;
-    const headers = pivotInputSheet.headers;
-    const defaults = pickDefaultColumns(pivotInputSheet);
-    const nextRow = pivotRow && headers.includes(pivotRow) ? pivotRow : (defaults.category || headers[0]);
-    const nextSubRow = pivotSubRow !== '__NONE__' && headers.includes(pivotSubRow) && pivotSubRow !== nextRow ? pivotSubRow : '__NONE__';
-    const nextCol = pivotCol !== '__NONE__' && headers.includes(pivotCol) && pivotCol !== nextRow && pivotCol !== nextSubRow ? pivotCol : '__NONE__';
-    const used = new Set([nextRow, nextSubRow, nextCol]);
-    const nextVal =
-      pivotVal && headers.includes(pivotVal) && !used.has(pivotVal)
-        ? pivotVal
-        : (defaults.measures.find((m) => !used.has(m)) ?? headers.find((h) => !used.has(h)) ?? headers[0]);
-
-    if (nextRow !== pivotRow) setPivotRow(nextRow);
-    if (nextSubRow !== pivotSubRow) setPivotSubRow(nextSubRow);
-    if (nextCol !== pivotCol) setPivotCol(nextCol);
-    if (nextVal !== pivotVal) setPivotVal(nextVal);
-    if (pivotFilterField !== '__NONE__' && !headers.includes(pivotFilterField)) {
-      setPivotFilterField('__NONE__');
-      setPivotFilterVal('__ALL__');
-    }
-  }, [pivotInputSheet, pivotRow, pivotSubRow, pivotCol, pivotVal, pivotFilterField]);
-
-  const pivotFilterOptions = useMemo(() => {
-    if (!pivotInputSheet || pivotFilterField === '__NONE__') return [];
-    const idx = pivotInputSheet.headers.indexOf(pivotFilterField);
-    if (idx < 0) return [];
-    const set = new Set<string>();
-    pivotInputSheet.rows.forEach((r) => {
-      const v = String(r[idx] ?? '').trim();
-      if (v) set.add(v);
-    });
-    return Array.from(set).slice(0, 50);
-  }, [pivotInputSheet, pivotFilterField]);
-
-  const handleApplyPivot = () => {
-    if (!pivotInputSheet || !pivotRow || !pivotVal) {
-      showToast('请选择透视行维度和统计指标', 'info');
-      return;
-    }
-    const pivotConfig = {
-      rowField: pivotRow,
-      subRowField: pivotSubRow === '__NONE__' ? undefined : pivotSubRow,
-      colField: pivotCol === '__NONE__' ? undefined : pivotCol,
-      valueField: pivotVal,
-      aggType: pivotAgg,
-      valueMode: pivotValueMode,
-      filterField: pivotFilterField === '__NONE__' ? undefined : pivotFilterField,
-      filterValue: pivotFilterVal === '__ALL__' ? undefined : pivotFilterVal,
-      sortOrder: pivotSort,
-      showRowTotal: pivotShowRowTotal,
-      showColTotal: pivotShowColTotal,
-    };
-    const result = generatePivotTable(pivotInputSheet, pivotConfig);
-    if (pivotStep) {
-      // Tweaking pivot options replaces the latest pivot step using its source table,
-      // rather than pivoting the previous pivot output + Grand Total row.
-      const stepObj: RecipeStep = { op: 'pivot', config: pivotConfig };
-      setSteps((prev) => [
-        ...prev.slice(0, -1),
-        {
-          step: stepObj,
-          label: describeStep(stepObj),
-          rowsBefore: pivotInputSheet.rows.length,
-          rowsAfter: result.rows.length,
-          sheet: result,
-        },
-      ]);
-      setWorkingSheet(result);
-    } else {
-      record({ op: 'pivot', config: pivotConfig }, result);
-    }
-    showToast(`透视表已生成：${result.rows.length} 行 × ${result.headers.length} 列`);
-  };
-
-  // ---------------- Data Masking state ----------------
-  const [maskCol, setMaskCol] = useState<string>('');
-  const [maskType, setMaskType] = useState<MaskType>('phone');
-
-  useEffect(() => {
-    if (workingSheet && workingSheet.headers.length > 0) {
-      setMaskCol((prev) => (prev && workingSheet.headers.includes(prev) ? prev : workingSheet.headers[0]));
-    }
-  }, [workingSheet]);
-
-  const handleApplyMask = () => {
-    if (!workingSheet || !maskCol) return;
-    const { result, maskedCount } = maskColumnData(workingSheet, maskCol, maskType);
-    record({ op: 'mask', column: maskCol, type: maskType }, result);
-    showToast(`已对 [${maskCol}] 完成脱敏打码，共处理 ${maskedCount} 条记录`);
-  };
-
-  // ---------------- Multi-table Join & Merge state ----------------
-  const [mergeMode, setMergeMode] = useState<'join' | 'union' | 'compare'>('join');
-  const [compareKeys, setCompareKeys] = useState<string[]>([]);
-  const [compareIgnoreWs, setCompareIgnoreWs] = useState(false);
+  // --- Tab 6: Compare / JOIN / Union drafts ---
+  const [combineMode, setCombineMode] = useState<'compare' | 'join' | 'union'>('compare');
+  const [targetSheetId, setTargetSheetId] = useState('');
+  const [leftKeyCol, setLeftKeyCol] = useState('');
+  const [rightKeyCol, setRightKeyCol] = useState('');
+  const [compareIgnoreTrim, setCompareIgnoreTrim] = useState(true);
   const [compareIgnoreCase, setCompareIgnoreCase] = useState(false);
-  const [compareSummary, setCompareSummary] = useState<CompareResult | null>(null);
-  const [targetFileIdx, setTargetFileIdx] = useState<number>(0);
-  const [targetSheetIdx, setTargetSheetIdx] = useState<number>(0);
-  const [joinKeyA, setJoinKeyA] = useState<string>('');
-  const [joinKeyB, setJoinKeyB] = useState<string>('');
-  const [joinType, setJoinType] = useState<'left' | 'inner'>('left');
+  const [joinType, setJoinType] = useState<'inner' | 'left' | 'right' | 'full'>('left');
+  const [joinDupMode, setJoinDupMode] = useState<'first_match' | 'all_matches'>('first_match');
+  const [unionSheetIds, setUnionSheetIds] = useState<string[]>([]);
+  const [unionIncludeSource, setUnionIncludeSource] = useState(true);
+  const [tempResult, setTempResult] = useState<{
+    sheet: SheetMeta;
+    summary: DiffOrJoinSummary;
+    title: string;
+  } | null>(null);
 
-  const targetFile = files[targetFileIdx] ?? null;
-  const targetSheet = targetFile?.sheets[targetSheetIdx] ?? null;
-  /** How the other table is named in step labels: "file" or "file / sheet" when it has several. */
-  const targetLabel = targetFile
-    ? targetFile.sheets.length > 1 && targetSheet
-      ? `${targetFile.fileName} / ${targetSheet.name}`
-      : targetFile.fileName
-    : '';
+  const allSheets = useMemo(
+    () =>
+      datasets.flatMap((ds) =>
+        ds.sheets.map((sh) => ({
+          datasetId: ds.datasetId,
+          fileName: ds.fileName,
+          sheet: sh,
+        })),
+      ),
+    [datasets],
+  );
 
-  // Default the merge/compare target to another open file when available, and keep indices in bounds.
+  const workingSheet = stepsState?.workingSheetMeta ?? activeSheet;
+  const steps = stepsState?.steps ?? [];
+  const lastStep = steps.length > 0 ? steps[steps.length - 1] : undefined;
+  const lastStepIsPivot = lastStep?.opType === 'pivot';
+
+  // Sync persisted steps when switching activeSheet
   useEffect(() => {
-    if (files.length === 0) return;
-    if (targetFileIdx >= files.length || (files.length > 1 && targetFileIdx === activeFileIndex)) {
-      const nextIdx = files.length > 1 ? (activeFileIndex === 0 ? 1 : 0) : 0;
-      setTargetFileIdx(nextIdx);
-      setTargetSheetIdx(0);
-    } else if (targetSheetIdx >= (files[targetFileIdx]?.sheets.length ?? 0)) {
-      setTargetSheetIdx(0);
+    if (!activeSheet) {
+      setStepsState(null);
+      return;
     }
-  }, [files.length, activeFileIndex]);
+    let alive = true;
+    void getSheetSteps(activeSheet.sheetId)
+      .then((state) => {
+        if (!alive) return;
+        setStepsState(state);
+        const lastIsPiv = state.steps[state.steps.length - 1]?.opType === 'pivot';
+        if (!lastIsPiv) {
+          setPivotSourceHeaders(state.workingSheetMeta.headers);
+        } else {
+          setPivotSourceHeaders(activeSheet.headers);
+        }
+      })
+      .catch(() => {
+        if (alive) {
+          setStepsState({
+            sheetId: activeSheet.sheetId,
+            steps: [],
+            workingSheetMeta: activeSheet,
+          });
+          setPivotSourceHeaders(activeSheet.headers);
+        }
+      });
 
+    return () => {
+      alive = false;
+    };
+  }, [activeSheet]);
+
+  // Cleanup temp compare/join sheet on unmount
   useEffect(() => {
-    if (workingSheet && workingSheet.headers.length > 0) {
-      setJoinKeyA((prev) => (prev && workingSheet.headers.includes(prev) ? prev : workingSheet.headers[0]));
-    }
+    return () => {
+      if (tempResult) {
+        void closeTempSheet(tempResult.sheet.sheetId).catch(() => {});
+      }
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Initialize field defaults when workingSheet / pivotSourceHeaders change
+  useEffect(() => {
+    if (!workingSheet || workingSheet.headers.length === 0) return;
+    const h0 = workingSheet.headers[0] ?? '';
+    setReplaceCol((prev) => (workingSheet.headers.includes(prev) ? prev : h0));
+    setSplitCol((prev) => (workingSheet.headers.includes(prev) ? prev : h0));
+    setFillCol((prev) => (workingSheet.headers.includes(prev) ? prev : h0));
+    setMaskCol((prev) => (workingSheet.headers.includes(prev) ? prev : h0));
+    setLeftKeyCol((prev) => (workingSheet.headers.includes(prev) ? prev : h0));
   }, [workingSheet]);
 
   useEffect(() => {
-    if (targetSheet && targetSheet.headers.length > 0) {
-      setJoinKeyB((prev) => (prev && targetSheet.headers.includes(prev) ? prev : targetSheet.headers[0]));
-    }
-  }, [targetSheet]);
+    const srcCols = pivotSourceHeaders.length > 0 ? pivotSourceHeaders : activeSheet?.headers ?? [];
+    if (srcCols.length === 0) return;
+    const profiles = activeSheet?.columnProfiles ?? [];
+    const firstTextIdx = profiles.findIndex((p) => p === 'text' || p === 'date');
+    const firstNumIdx = profiles.findIndex((p) => p === 'number');
+    const defaultRow = srcCols[firstTextIdx >= 0 ? firstTextIdx : 0] ?? srcCols[0] ?? '';
+    const defaultVal =
+      srcCols[firstNumIdx >= 0 ? firstNumIdx : Math.min(1, srcCols.length - 1)] ??
+      srcCols[0] ??
+      '';
 
-  const commonColumns = useMemo(
-    () => (workingSheet && targetSheet ? workingSheet.headers.filter((h) => targetSheet.headers.includes(h)) : []),
-    [workingSheet, targetSheet],
-  );
-  const effectiveCompareKeys = useMemo(() => {
-    const chosen = compareKeys.filter((k) => commonColumns.includes(k));
-    if (chosen.length) return chosen;
-    const idLike = commonColumns.find((h) => /(^|[^a-z])(id|code|no|key)([^a-z]|$)|编号|单号|代码/i.test(h));
-    return idLike ? [idLike] : commonColumns.slice(0, 1);
-  }, [compareKeys, commonColumns]);
-
-  const handleApplyCompare = () => {
-    if (!workingSheet || !targetSheet) {
-      showToast('请选择要对比的另一张表');
-      return;
-    }
-    try {
-      const summary = compareSheets(workingSheet, targetSheet, {
-        keys: effectiveCompareKeys,
-        ignoreWhitespace: compareIgnoreWs,
-        ignoreCase: compareIgnoreCase,
-      });
-      const thisLabel = activeFile?.sheets.length && activeFile.sheets.length > 1 ? `${activeFile.fileName} ${workingSheet.name}` : activeFile?.fileName ?? workingSheet.name;
-      const table = compareToSheet(summary, workingSheet, targetSheet, `对比 ${thisLabel} vs ${targetLabel}`);
-      setCompareSummary(summary);
-      record(null, table, `按「${effectiveCompareKeys.join('+')}」对比「${targetLabel}」`);
-    } catch (err) {
-      showGlobalToast({ type: 'error', title: '无法对比', message: err instanceof CompareError ? err.message : String(err) });
-    }
-  };
-
-  const handleApplyMerge = () => {
-    if (!workingSheet || !targetSheet) {
-      showToast('请选择目标关联表格');
-      return;
-    }
-    if (mergeMode === 'join') {
-      if (!joinKeyA || !joinKeyB) {
-        showToast('请选择关联比对的主键列');
-        return;
-      }
-      const { result, stats } = joinSheets(workingSheet, targetSheet, joinKeyA, joinKeyB, joinType);
-      record(null, result, `按「${joinKeyA}」=「${joinKeyB}」关联「${targetLabel}」`);
-      const dup = stats.duplicateKeys;
-      showGlobalToast({
-        type: dup.length || stats.unmatched ? 'info' : 'success',
-        title: `关联完成：${stats.matched} 行匹配，${stats.unmatched} 行未匹配${joinType === 'inner' && stats.unmatched ? '（已去掉）' : ''}`,
-        message: dup.length
-          ? `「${targetLabel}」中有 ${dup.length} 个键重复出现（如 ${dup[0].key} 出现 ${dup[0].count} 次），每行只取第一条匹配，与 VLOOKUP 相同。`
-          : `结果 ${result.rows.length} 行 × ${result.headers.length} 列`,
-        duration: dup.length ? 9000 : 4000,
-      });
-    } else {
-      const result = unionSheets(workingSheet, targetSheet);
-      record(null, result, `纵向拼接「${targetLabel}」`);
-      showToast(`纵向拼接完成：生成新合并表 (${result.rows.length} 行 × ${result.headers.length} 列)`);
-    }
-  };
-
-  // ---------------- Delete Column state ----------------
-  const [selectedColsToDelete, setSelectedColsToDelete] = useState<string[]>([]);
-
-  const toggleDeleteCol = (col: string) => {
-    setSelectedColsToDelete((prev) =>
-      prev.includes(col) ? prev.filter((c) => c !== col) : [...prev, col],
+    setPivotRow1((prev) => (srcCols.includes(prev) ? prev : defaultRow));
+    setPivotRow2((prev) => (prev && srcCols.includes(prev) ? prev : ''));
+    setPivotColDim((prev) => (prev && srcCols.includes(prev) ? prev : ''));
+    setPivotMetrics((prev) =>
+      prev.map((m) => ({
+        ...m,
+        valueField: srcCols.includes(m.valueField) ? m.valueField : defaultVal,
+      })),
     );
-  };
+  }, [pivotSourceHeaders, activeSheet]);
 
-  const handleDeleteColumns = () => {
-    if (!workingSheet || selectedColsToDelete.length === 0) return;
-    if (selectedColsToDelete.length >= workingSheet.headers.length) {
-      showToast('请至少保留 1 列数据', 'info');
+  // Default target sheet for Compare/JOIN
+  useEffect(() => {
+    if (!activeSheet) return;
+    const other = allSheets.find((item) => item.sheet.sheetId !== activeSheet.sheetId);
+    const chosen = other?.sheet ?? activeSheet;
+    setTargetSheetId((prev) =>
+      allSheets.some((x) => x.sheet.sheetId === prev) ? prev : chosen.sheetId,
+    );
+    setRightKeyCol((prev) =>
+      chosen.headers.includes(prev) ? prev : chosen.headers[0] ?? '',
+    );
+    setUnionSheetIds((prev) =>
+      prev.length >= 2
+        ? prev
+        : other
+          ? [activeSheet.sheetId, other.sheet.sheetId]
+          : [activeSheet.sheetId],
+    );
+  }, [activeSheet, allSheets]);
+
+  const executeStep = useCallback(
+    async (step: RecipeStep, replaceLastPivot = false) => {
+      if (!activeSheet) return;
+      const prevHeaders = stepsState?.workingSheetMeta.headers ?? activeSheet.headers;
+      const taskId = opTask.beginTask('step');
+      setBusy(true);
+      try {
+        const nextState = await applyStep({
+          sheetId: activeSheet.sheetId,
+          step,
+          replaceLastPivot,
+          taskId,
+          onProgress: (p) => setActiveProgress(p),
+        });
+        if (!opTask.isCurrent(taskId)) return;
+        if (step.type === 'pivot' && !replaceLastPivot) {
+          setPivotSourceHeaders(prevHeaders);
+        } else if (step.type !== 'pivot') {
+          setPivotSourceHeaders(nextState.workingSheetMeta.headers);
+        }
+        setStepsState(nextState);
+        setLastRecordedRecipe(nextState.steps.map((s) => s.step));
+        updateSheetMeta(activeSheet.sheetId, (prev) => ({
+          ...prev,
+          stepCount: nextState.steps.length,
+        }));
+        if (tempResult) {
+          void closeTempSheet(tempResult.sheet.sheetId).catch(() => {});
+          setTempResult(null);
+        }
+        gridRef.current?.refreshCache();
+      } catch (err: unknown) {
+        const appErr = unpackAppError(err);
+        if (appErr.code !== 'CANCELLED') {
+          pushToast({
+            type: 'error',
+            message: `执行加工步骤失败：${appErr.message}`,
+            persistent: true,
+          });
+        }
+      } finally {
+        if (opTask.isCurrent(taskId)) {
+          setBusy(false);
+          setActiveProgress(null);
+          opTask.clearIfCurrent(taskId);
+        }
+      }
+    },
+    [
+      activeSheet,
+      opTask,
+      pushToast,
+      setActiveProgress,
+      setLastRecordedRecipe,
+      stepsState,
+      tempResult,
+      updateSheetMeta,
+    ],
+  );
+
+  // Consume one-click fix template transferred from HealthCheckDrawer
+  useEffect(() => {
+    if (pendingStepTemplate && activeSheet && !busy) {
+      const tpl = pendingStepTemplate;
+      setPendingStepTemplate(null);
+      void executeStep(tpl);
+    }
+  }, [pendingStepTemplate, activeSheet, busy, executeStep, setPendingStepTemplate]);
+
+  // 150ms debounced AST expression preview
+  useEffect(() => {
+    if (toolTab !== 'expr' || !activeSheet || !exprText.trim()) {
+      setExprPreview(null);
       return;
     }
-    const result = deleteColumns(workingSheet, selectedColsToDelete);
-    record({ op: 'deleteColumns', columns: selectedColsToDelete }, result);
-    setSelectedColsToDelete([]);
-    showToast(`已删除 ${selectedColsToDelete.length} 列`);
-  };
+    const timer = window.setTimeout(() => {
+      void previewExpression({
+        sheetId: activeSheet.sheetId,
+        expr: exprText,
+        sampleSize: 5,
+        useWorkingSteps: steps.length > 0,
+      })
+        .then(setExprPreview)
+        .catch(() => setExprPreview(null));
+    }, 150);
+    return () => window.clearTimeout(timer);
+  }, [toolTab, activeSheet, exprText, steps.length]);
 
-  // ---------------- Save handlers ----------------
-  const handleReset = () => {
-    setWorkingSheet(originalSheet);
-    setSteps([]);
-    setCompareSummary(null);
-    setFilterConditions([]);
-    setSelectedColsToDelete([]);
-    setPivotDetail(null);
-    showToast('已重置为原始数据', 'info');
-  };
-
-  const handleSaveOverwrite = () => {
-    if (!workingSheet || activeFileIndex < 0 || activeSheetIndex < 0) return;
-    setIsConfirmOverwriteOpen(true);
-  };
-
-  const confirmSaveOverwrite = () => {
-    if (!workingSheet || activeFileIndex < 0 || activeSheetIndex < 0) return;
-    updateSheet(activeFileIndex, activeSheetIndex, workingSheet);
-    setSteps([]);
-    setIsConfirmOverwriteOpen(false);
-    showToast('已覆盖当前工作表');
-  };
-
-  const handleSaveAsNewSheet = () => {
-    if (!workingSheet || activeFileIndex < 0 || !activeFile) return;
-    const baseName = `${workingSheet.name}_处理后`;
-    let newName = baseName;
-    const existingNames = new Set(activeFile.sheets.map((s) => s.name));
-    let counter = 1;
-    while (existingNames.has(newName)) {
-      newName = `${baseName} (${counter})`;
-      counter++;
+  // Pivot slicer distinct values lookup
+  useEffect(() => {
+    if (toolTab !== 'pivot' || !activeSheet || !slicerCol) {
+      setSlicerCandidates([]);
+      return;
     }
-    addSheetToFile(activeFileIndex, { ...workingSheet, name: newName });
-    showToast(`已另存为新工作表：${newName}`);
-  };
+    const colIdx = pivotSourceHeaders.indexOf(slicerCol);
+    if (colIdx < 0) return;
+    const timer = window.setTimeout(() => {
+      void queryColumnDistinctValues({
+        sheetId: activeSheet.sheetId,
+        colIdx,
+        search: slicerSearch.trim() || undefined,
+        limit: 200,
+        valueMode: 'raw',
+        useWorkingSteps: steps.length > 0 && !lastStepIsPivot,
+        taskId: createTaskId('slicer'),
+      })
+        .then((res) => setSlicerCandidates(res.values))
+        .catch(() => setSlicerCandidates([]));
+    }, 120);
+    return () => window.clearTimeout(timer);
+  }, [toolTab, activeSheet, slicerCol, slicerSearch, pivotSourceHeaders, steps.length, lastStepIsPivot]);
 
-  // Drill-down: while the table shows a pivot result, double-clicking a value cell lists
-  // the source rows behind it (Excel's Show Details).
-  const [pivotDetail, setPivotDetail] = useState<{ detail: PivotCellDetail; value: string } | null>(null);
-  const handlePivotCellDoubleClick = useCallback(
-    (row: number, col: number) => {
-      if (!pivotStep || pivotStep.step?.op !== 'pivot' || !pivotSource || !workingSheet) return;
-      const detail = pivotCellDetail(pivotSource, pivotStep.step.config, row, col);
-      if (!detail) return;
-      const value = workingSheet.display?.[row]?.[col] ?? workingSheet.rows[row]?.[col] ?? '';
-      setPivotDetail({ detail, value });
-    },
-    [pivotStep, pivotSource, workingSheet],
-  );
-  const closePivotDetail = useCallback(() => setPivotDetail(null), []);
-  const handleSaveDetailSheet = (detail: PivotCellDetail) => {
-    if (activeFileIndex < 0 || !activeFile) return;
-    const existingNames = new Set(activeFile.sheets.map((s) => s.name));
-    let name = detail.sheet.name;
-    for (let n = 1; existingNames.has(name); n += 1) name = `${detail.sheet.name} (${n})`;
-    addSheetToFile(activeFileIndex, { ...detail.sheet, name });
-    setPivotDetail(null);
-    showToast(`已另存为新工作表：${name}`);
-  };
-
-  const handlePivotToChart = () => {
-    if (!workingSheet || activeFileIndex < 0 || !activeFile) return;
-    const baseName = `透视表_${pivotRow}_分析`;
-    let newName = baseName;
-    const existingNames = new Set(activeFile.sheets.map((s) => s.name));
-    let counter = 1;
-    while (existingNames.has(newName)) {
-      newName = `${baseName} (${counter})`;
-      counter++;
-    }
-    addSheetToFile(activeFileIndex, { ...workingSheet, name: newName });
-    showToast(`已将透视结果保存为「${newName}」，正在前往图表...`);
-    navigate('/chart');
-  };
-
-  const [pivotExportFormat, setPivotExportFormat] = useState<'xlsx' | 'csv'>('xlsx');
-  const [isPivotExportModalOpen, setIsPivotExportModalOpen] = useState(false);
-  const [isPivotExporting, setIsPivotExporting] = useState(false);
-
-  const handleOpenExportPivot = (format: 'xlsx' | 'csv') => {
-    if (!workingSheet) return;
-    setPivotExportFormat(format);
-    setIsPivotExportModalOpen(true);
-  };
-
-  const handleConfirmExportPivot = async (
-    customFileName: string,
-    targetDirectory?: string,
-    content: ExportContent = 'raw',
-  ) => {
-    if (!workingSheet) return;
-    setIsPivotExporting(true);
+  const handleUndo = useCallback(async () => {
+    if (!activeSheet || steps.length === 0 || busy) return;
+    setBusy(true);
     try {
-      const result = await exportFile(workingSheet, pivotExportFormat, customFileName, targetDirectory, content);
-      if (result.saved) {
-        showGlobalToast({
+      const next = await undoStep(activeSheet.sheetId);
+      setStepsState(next);
+      const lastPiv = next.steps[next.steps.length - 1]?.opType === 'pivot';
+      if (!lastPiv) {
+        setPivotSourceHeaders(next.workingSheetMeta.headers);
+      }
+      setLastRecordedRecipe(next.steps.length > 0 ? next.steps.map((s) => s.step) : null);
+      updateSheetMeta(activeSheet.sheetId, (prev) => ({ ...prev, stepCount: next.steps.length }));
+      gridRef.current?.refreshCache();
+    } catch (err: unknown) {
+      pushToast({ type: 'error', message: unpackAppError(err).message, persistent: true });
+    } finally {
+      setBusy(false);
+    }
+  }, [activeSheet, busy, pushToast, setLastRecordedRecipe, steps.length, updateSheetMeta]);
+
+  const handleReset = useCallback(async () => {
+    if (!activeSheet || steps.length === 0 || busy) return;
+    setBusy(true);
+    try {
+      const next = await resetSteps(activeSheet.sheetId);
+      setStepsState(next);
+      setPivotSourceHeaders(next.workingSheetMeta.headers);
+      updateSheetMeta(activeSheet.sheetId, (prev) => ({ ...prev, stepCount: 0 }));
+      gridRef.current?.refreshCache();
+    } catch (err: unknown) {
+      pushToast({ type: 'error', message: unpackAppError(err).message, persistent: true });
+    } finally {
+      setBusy(false);
+    }
+  }, [activeSheet, busy, pushToast, steps.length, updateSheetMeta]);
+
+  const handleCommitOverwrite = async (): Promise<void> => {
+    if (!activeSheet) return;
+    setOverwriteConfirmOpen(false);
+    setBusy(true);
+    try {
+      const res = await commitStepsToSheet(activeSheet.sheetId);
+      updateSheetMeta(activeSheet.sheetId, () => res.committedSheetMeta);
+      setStepsState({
+        sheetId: activeSheet.sheetId,
+        steps: [],
+        workingSheetMeta: res.committedSheetMeta,
+      });
+      setPivotSourceHeaders(res.committedSheetMeta.headers);
+      gridRef.current?.refreshCache();
+      pushToast({
+        type: 'success',
+        message: `已覆盖工作表「${res.committedSheetMeta.name}」（${res.committedSheetMeta.rowCount.toLocaleString('zh-CN')} 行）`,
+      });
+    } catch (err: unknown) {
+      pushToast({ type: 'error', message: unpackAppError(err).message, persistent: true });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSaveAsNewSheet = async (
+    customName?: string,
+    activateAndChart = false,
+  ): Promise<void> => {
+    if (!activeDataset || !activeSheet) return;
+    setBusy(true);
+    try {
+      const source = tempResult
+        ? ({ kind: 'temp', tempSheetId: tempResult.sheet.sheetId } as const)
+        : ({ kind: 'workingSteps', sheetId: activeSheet.sheetId } as const);
+      const sheetName =
+        customName ??
+        (tempResult
+          ? tempResult.title
+          : lastStepIsPivot
+            ? `透视表_${activeSheet.name}`
+            : `加工_${activeSheet.name}`);
+      const res = await saveResultAsSheet({
+        source,
+        targetDatasetId: activeDataset.datasetId,
+        sheetName: sheetName.slice(0, 31),
+      });
+      appendSheetToDataset(activeDataset.datasetId, res.newSheetMeta, activateAndChart);
+      if (activateAndChart) {
+        const st = useDataStore.getState();
+        void workspaceSetActive(st.activeDatasetIndex, st.activeSheetIndex).catch(() => {});
+        navigate('/chart');
+      } else {
+        pushToast({
           type: 'success',
-          title: '透视表导出成功',
-          message: `已保存至: ${result.path || result.fileName}`,
-          path: result.path,
+          message: `已另存为新工作表「${res.newSheetMeta.name}」`,
         });
       }
-      setIsPivotExportModalOpen(false);
     } catch (err: unknown) {
-      showGlobalToast({
-        type: 'error',
-        title: '导出失败',
-        message: err instanceof Error ? err.message : '导出透视表时出错',
-      });
+      pushToast({ type: 'error', message: unpackAppError(err).message, persistent: true });
     } finally {
-      setIsPivotExporting(false);
+      setBusy(false);
     }
   };
 
-  // Stats comparison
-  const stats = useMemo(() => {
-    if (!originalSheet || !workingSheet) return null;
-    const rowDiff = workingSheet.rows.length - originalSheet.rows.length;
-    const colDiff = workingSheet.headers.length - originalSheet.headers.length;
-    return {
-      origRows: originalSheet.rows.length,
-      origCols: originalSheet.headers.length,
-      currRows: workingSheet.rows.length,
-      currCols: workingSheet.headers.length,
-      rowDiff,
-      colDiff,
-    };
-  }, [originalSheet, workingSheet]);
+  const handleSaveRecipeFile = async (): Promise<void> => {
+    if (!activeSheet || steps.length === 0) return;
+    try {
+      let dir = lastExportDir;
+      if (!dir) {
+        const picked = await pickExportDir();
+        if (!picked.dirPath) return;
+        dir = picked.dirPath;
+        setLastExportDir(dir);
+      }
+      const recipe: Recipe = {
+        version: 1,
+        name: `${activeSheet.name}_步骤`,
+        sourceHeaders: activeSheet.headers,
+        steps: steps.map((s) => s.step),
+      };
+      const fileName = `${activeSheet.name.replace(/[/\\:*?"<>|]/g, '_')}.tablesmith-steps.json`;
+      const res = await saveTextArtifact(joinPath(dir, fileName), JSON.stringify(recipe, null, 2));
+      pushToast({
+        type: 'success',
+        message: `步骤文件已保存：${res.savedPath}`,
+        actionLabel: '在文件夹中显示',
+        actionPath: res.savedPath,
+      });
+    } catch (err: unknown) {
+      pushToast({ type: 'error', message: unpackAppError(err).message, persistent: true });
+    }
+  };
 
-  if (files.length === 0) {
+  const handleLoadRecipeFile = async (): Promise<void> => {
+    if (!activeSheet) return;
+    try {
+      const selected = await openDialog({
+        multiple: false,
+        title: '选择步骤配方文件',
+        filters: [{ name: '表匠步骤配方', extensions: ['json'] }],
+      });
+      if (!selected || Array.isArray(selected)) return;
+      const recipe = await readRecipeFile(selected);
+      await handleReplaySteps(recipe.steps);
+    } catch (err: unknown) {
+      pushToast({
+        type: 'error',
+        message: `加载步骤失败：${unpackAppError(err).message}`,
+        persistent: true,
+      });
+    }
+  };
+
+  const handleReplaySteps = async (recipeSteps: RecipeStep[]): Promise<void> => {
+    if (!activeSheet || recipeSteps.length === 0) return;
+    const taskId = opTask.beginTask('replay');
+    setBusy(true);
+    try {
+      const next = await replayRecipe({
+        sheetId: activeSheet.sheetId,
+        steps: recipeSteps,
+        taskId,
+        onProgress: (p) => setActiveProgress(p),
+      });
+      setStepsState(next);
+      setPivotSourceHeaders(
+        next.steps[next.steps.length - 1]?.opType === 'pivot'
+          ? activeSheet.headers
+          : next.workingSheetMeta.headers,
+      );
+      updateSheetMeta(activeSheet.sheetId, (prev) => ({ ...prev, stepCount: next.steps.length }));
+      gridRef.current?.refreshCache();
+      pushToast({ type: 'success', message: `已成功重放 ${recipeSteps.length} 个处理步骤` });
+    } catch (err: unknown) {
+      const appErr = unpackAppError(err);
+      if (appErr.code !== 'CANCELLED') {
+        pushToast({
+          type: 'error',
+          message: `步骤重放失败：${appErr.message}`,
+          persistent: true,
+        });
+      }
+    } finally {
+      setBusy(false);
+      setActiveProgress(null);
+      opTask.clearIfCurrent(taskId);
+    }
+  };
+
+  const handleRunPivot = async (): Promise<void> => {
+    const rowFields = [pivotRow1, pivotRow2].filter((f) => f.trim().length > 0);
+    const validMetrics = pivotMetrics.filter((m) => m.valueField.trim().length > 0);
+    if (rowFields.length === 0 || validMetrics.length === 0) {
+      pushToast({ type: 'warning', message: '请至少选择一个行维度列和一个度量值列' });
+      return;
+    }
+    const step: RecipeStep = {
+      type: 'pivot',
+      config: {
+        rowFields,
+        colField: pivotColDim || undefined,
+        metrics: validMetrics,
+        preFilters: pivotPreFilters.filter((pf) => pf.selectedValues.length > 0),
+        sortBy: { kind: pivotSortKind, metricId: validMetrics[0]?.id },
+        showRowTotals: pivotShowRowTotals,
+        showColTotals: pivotShowColTotals,
+      },
+    };
+    await executeStep(step, lastStepIsPivot);
+  };
+
+  const handlePivotDoubleClick = useCallback(
+    async (row: PageRow, colIdx: number) => {
+      if (!activeSheet || !lastStepIsPivot || !lastStep || lastStep.step.type !== 'pivot') return;
+      const pivotCols = stepsState?.workingSheetMeta.pivotCols;
+      const colDesc = pivotCols?.find((d) => d.colIdx === colIdx);
+      if (!colDesc || colDesc.role === 'rowDim') return;
+
+      const rowDimCount = lastStep.step.config.rowFields.length;
+      const rowTarget: DrillRowTarget = row.isTotalRow
+        ? { kind: 'total' }
+        : { kind: 'keys', values: row.cells.slice(0, rowDimCount) };
+      const colTarget: DrillColTarget =
+        colDesc.role === 'rowTotalMetric'
+          ? { kind: 'total' }
+          : { kind: 'value', value: colDesc.colDimValue ?? '' };
+
+      try {
+        const res = await pivotDrillDetail({
+          sourceSheetId: activeSheet.sheetId,
+          sourceStepIndex: stepsState?.pivotSourceStepIndex,
+          pivotConfig: lastStep.step.config,
+          rowTarget,
+          colTarget,
+          taskId: createTaskId('drill'),
+        });
+        setDrillModal({ open: true, label: res.label, resultSheet: res.resultSheet });
+      } catch (err: unknown) {
+        pushToast({
+          type: 'error',
+          message: `透视下钻失败：${unpackAppError(err).message}`,
+          persistent: true,
+        });
+      }
+    },
+    [activeSheet, lastStep, lastStepIsPivot, pushToast, stepsState],
+  );
+
+  const handleRunCompareOrJoin = async (): Promise<void> => {
+    if (!activeSheet) return;
+    const taskId = opTask.beginTask('combine');
+    setBusy(true);
+    try {
+      if (tempResult) {
+        void closeTempSheet(tempResult.sheet.sheetId).catch(() => {});
+        setTempResult(null);
+      }
+
+      if (combineMode === 'compare') {
+        const res = await compareSheets({
+          baselineSheetId: activeSheet.sheetId,
+          targetSheetId,
+          config: {
+            keyPairs: [{ baselineCol: leftKeyCol, targetCol: rightKeyCol }],
+            ignoreTrim: compareIgnoreTrim,
+            ignoreCase: compareIgnoreCase,
+          },
+          taskId,
+          onProgress: (p) => setActiveProgress(p),
+        });
+        setTempResult({ sheet: res.resultSheet, summary: res.summary, title: '差异对比结果' });
+      } else if (combineMode === 'join') {
+        const res = await joinOrUnionSheets({
+          leftSheetId: activeSheet.sheetId,
+          rightSheetIds: [targetSheetId],
+          config: {
+            kind: 'join',
+            joinType,
+            keyPairs: [{ leftCol: leftKeyCol, rightCol: rightKeyCol }],
+            duplicateMode: joinDupMode,
+          },
+          taskId,
+          onProgress: (p) => setActiveProgress(p),
+        });
+        setTempResult({ sheet: res.resultSheet, summary: res.summary, title: `关联_${joinType}` });
+      } else {
+        const extra = unionSheetIds.filter((id) => id !== activeSheet.sheetId);
+        if (extra.length === 0) {
+          pushToast({ type: 'warning', message: '纵向合并至少需要选择 2 张工作表' });
+          return;
+        }
+        const res = await joinOrUnionSheets({
+          leftSheetId: activeSheet.sheetId,
+          rightSheetIds: extra,
+          config: {
+            kind: 'union',
+            includeSourceColumn: unionIncludeSource,
+          },
+          taskId,
+          onProgress: (p) => setActiveProgress(p),
+        });
+        setTempResult({ sheet: res.resultSheet, summary: res.summary, title: '纵向合并结果' });
+      }
+    } catch (err: unknown) {
+      const appErr = unpackAppError(err);
+      if (appErr.code !== 'CANCELLED') {
+        pushToast({ type: 'error', message: appErr.message, persistent: true });
+      }
+    } finally {
+      setBusy(false);
+      setActiveProgress(null);
+      opTask.clearIfCurrent(taskId);
+    }
+  };
+
+  const shortcutHandlers = useMemo(
+    () => ({
+      onUndo: () => {
+        if (steps.length === 0) return false;
+        void handleUndo();
+        return true;
+      },
+      hasBlockingModal: () => Boolean(document.querySelector('[data-modal-blocking="true"]')),
+    }),
+    [handleUndo, steps.length],
+  );
+  useGlobalShortcuts(shortcutHandlers);
+
+  if (!activeDataset || !activeSheet || !workingSheet) {
     return (
       <EmptyDataState
-        icon={<FileSpreadsheet size={48} strokeWidth={1.2} />}
-        title="暂无数据可处理"
-        description="请先在「数据源」导入文件，再进行清洗、筛选、透视或对比"
+        title="尚未加载可加工的数据源"
+        description="导入本地表格后，即可在此执行清洗规整、复合筛选、公式计算列、合规脱敏、多值透视下钻与跨表对比关联。"
       />
     );
   }
 
-  return (
-    <div className="flex h-full flex-col overflow-hidden bg-gray-50/50 dark:bg-gray-900/50">
-      {/* Top Header Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 px-6 py-3">
-        <div className="flex items-center gap-3">
-          <label className="text-xs font-medium text-gray-500 dark:text-gray-400">
-            数据文件
-            <select
-              value={activeFileIndex}
-              onChange={(e) => setActiveFile(Number(e.target.value))}
-              className="ml-2 rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 px-2.5 py-1 text-xs font-medium text-gray-700 dark:text-gray-200 outline-none"
-            >
-              {files.map((f, i) => (
-                <option key={i} value={i}>
-                  {f.fileName}
-                </option>
-              ))}
-            </select>
-          </label>
+  const previewSheet = tempResult?.sheet ?? workingSheet;
+  const showCarriedBanner =
+    Boolean(lastRecordedRecipe && lastRecordedRecipe.length > 0) &&
+    steps.length === 0 &&
+    carriedDismissedFor !== activeSheet.sheetId;
+  const targetSheetObj = allSheets.find((s) => s.sheet.sheetId === targetSheetId)?.sheet;
 
-          {activeFile && activeFile.sheets.length > 1 && (
-            <label className="text-xs font-medium text-gray-500 dark:text-gray-400">
-              工作表
+  return (
+    <div className="h-full w-full flex flex-col overflow-hidden bg-slate-50 dark:bg-[#0b0f19]">
+      {/* Top persistent recipe & preview pipeline bar */}
+      <header
+        data-testid="steps-panel"
+        className="px-4 py-2 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0e1524] space-y-2 shrink-0 text-xs"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <label className="inline-flex items-center gap-1.5 text-slate-600 dark:text-slate-300">
+              <span>数据文件</span>
               <select
-                value={activeSheetIndex}
-                onChange={(e) => setActiveSheet(Number(e.target.value))}
-                className="ml-2 rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 px-2.5 py-1 text-xs font-medium text-gray-700 dark:text-gray-200 outline-none"
+                value={activeDatasetIndex}
+                onChange={(e) => {
+                  const idx = Number(e.target.value);
+                  setActiveSelection(idx, 0);
+                  void workspaceSetActive(idx, 0).catch(() => {});
+                }}
+                className="max-w-[180px] px-2 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#111827]"
               >
-                {activeFile.sheets.map((s, i) => (
-                  <option key={i} value={i}>
-                    {s.name}
+                {datasets.map((ds, idx) => (
+                  <option key={ds.datasetId} value={idx}>
+                    {ds.fileName}
                   </option>
                 ))}
               </select>
             </label>
-          )}
 
-          {stats && (
-            <div className="flex items-center gap-2 rounded-lg bg-gray-100 dark:bg-gray-800 px-3 py-1 text-xs text-gray-600 dark:text-gray-300">
-              <span>
-                当前预览: <strong>{stats.currRows}</strong> 行 × <strong>{stats.currCols}</strong> 列
-              </span>
-              {stats.rowDiff !== 0 && (
-                <span className={stats.rowDiff < 0 ? 'text-red-500 font-semibold' : 'text-emerald-500 font-semibold'}>
-                  ({stats.rowDiff > 0 ? `+${stats.rowDiff}` : stats.rowDiff} 行)
-                </span>
-              )}
-              {stats.colDiff !== 0 && (
-                <span className={stats.colDiff < 0 ? 'text-red-500 font-semibold' : 'text-emerald-500 font-semibold'}>
-                  ({stats.colDiff > 0 ? `+${stats.colDiff}` : stats.colDiff} 列)
-                </span>
-              )}
-            </div>
-          )}
-        </div>
+            <label className="inline-flex items-center gap-1.5 text-slate-600 dark:text-slate-300">
+              <span>工作表</span>
+              <select
+                value={activeSheetIndex}
+                onChange={(e) => {
+                  const shIdx = Number(e.target.value);
+                  setActiveSelection(activeDatasetIndex, shIdx);
+                  void workspaceSetActive(activeDatasetIndex, shIdx).catch(() => {});
+                }}
+                className="max-w-[160px] px-2 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#111827]"
+              >
+                {activeDataset.sheets.map((sh, idx) => (
+                  <option key={sh.sheetId} value={idx}>
+                    {sh.name}
+                  </option>
+                ))}
+              </select>
+            </label>
 
-        {/* Global Save Actions */}
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={handleReset}
-            disabled={steps.length === 0}
-            className="flex items-center gap-1.5 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 px-3 py-1.5 text-xs font-medium text-gray-600 dark:text-gray-300 shadow-sm transition hover:bg-gray-50 dark:hover:bg-gray-700 active:scale-95 disabled:opacity-40 disabled:pointer-events-none cursor-pointer"
-            title={steps.length === 0 ? '当前没有未保存的修改' : '撤销所有未保存的修改，还原为原始状态'}
-          >
-            <RotateCcw size={13} />
-            重置
-          </button>
-          <button
-            type="button"
-            onClick={handleSaveOverwrite}
-            disabled={steps.length === 0}
-            className="flex items-center gap-1.5 rounded-lg border border-blue-600 bg-blue-50 dark:bg-blue-900/30 px-3 py-1.5 text-xs font-medium text-blue-600 dark:text-blue-400 shadow-sm transition hover:bg-blue-100 dark:hover:bg-blue-900/50 active:scale-95 disabled:opacity-40 disabled:pointer-events-none cursor-pointer"
-            title={steps.length === 0 ? '请先执行处理步骤' : '用当前处理结果覆盖原工作表'}
-          >
-            <Save size={13} />
-            覆盖当前表
-          </button>
-          <button
-            type="button"
-            onClick={handleSaveAsNewSheet}
-            className="flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-medium text-white shadow-sm transition hover:bg-blue-700 active:scale-95 cursor-pointer"
-          >
-            <PlusCircle size={13} />
-            另存为新工作表
-          </button>
-        </div>
-      </div>
-
-      {/* Main Workspace: Left Controls (340px) + Right Preview */}
-      <div className="flex flex-1 overflow-hidden">
-        {/* Left Control Panel */}
-        <div className="flex w-[336px] shrink-0 flex-col border-r border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900">
-          {/* Sub Navigation Tabs */}
-          <div className="grid grid-cols-7 border-b border-gray-200 dark:border-gray-800 bg-gray-50/70 dark:bg-gray-950 p-1 text-center text-[10px] font-medium text-gray-500 dark:text-gray-400">
-            <button
-              onClick={() => setActiveTab('clean')}
-              className={`flex flex-col items-center gap-1 rounded-lg py-2 transition-all ${
-                activeTab === 'clean'
-                  ? 'bg-white dark:bg-gray-800 font-semibold text-blue-600 dark:text-blue-400 shadow-xs'
-                  : 'hover:text-gray-800 dark:hover:text-gray-200'
-              }`}
-            >
-              <Sparkles size={13} />
-              清洗
-            </button>
-            <button
-              onClick={() => setActiveTab('filter')}
-              className={`flex flex-col items-center gap-1 rounded-lg py-2 transition-all ${
-                activeTab === 'filter'
-                  ? 'bg-white dark:bg-gray-800 font-semibold text-blue-600 dark:text-blue-400 shadow-xs'
-                  : 'hover:text-gray-800 dark:hover:text-gray-200'
-              }`}
-            >
-              <Filter size={13} />
-              筛选
-            </button>
-            <button
-              onClick={() => setActiveTab('compute')}
-              className={`flex flex-col items-center gap-1 rounded-lg py-2 transition-all ${
-                activeTab === 'compute'
-                  ? 'bg-white dark:bg-gray-800 font-semibold text-blue-600 dark:text-blue-400 shadow-xs'
-                  : 'hover:text-gray-800 dark:hover:text-gray-200'
-              }`}
-            >
-              <Calculator size={13} />
-              计算列
-            </button>
-            <button
-              onClick={() => setActiveTab('pivot')}
-              className={`flex flex-col items-center gap-1 rounded-lg py-2 transition-all ${
-                activeTab === 'pivot'
-                  ? 'bg-white dark:bg-gray-800 font-semibold text-amber-600 dark:text-amber-400 shadow-xs'
-                  : 'hover:text-gray-800 dark:hover:text-gray-200'
-              }`}
-            >
-              <Grid3X3 size={13} />
-              透视表
-            </button>
-            <button
-              onClick={() => setActiveTab('mask')}
-              className={`flex flex-col items-center gap-1 rounded-lg py-2 transition-all ${
-                activeTab === 'mask'
-                  ? 'bg-white dark:bg-gray-800 font-semibold text-emerald-600 dark:text-emerald-400 shadow-xs'
-                  : 'hover:text-gray-800 dark:hover:text-gray-200'
-              }`}
-            >
-              <ShieldCheck size={13} />
-              脱敏
-            </button>
-            <button
-              onClick={() => setActiveTab('join')}
-              className={`flex flex-col items-center gap-1 rounded-lg py-2 transition-all ${
-                activeTab === 'join'
-                  ? 'bg-white dark:bg-gray-800 font-semibold text-indigo-600 dark:text-indigo-400 shadow-xs'
-                  : 'hover:text-gray-800 dark:hover:text-gray-200'
-              }`}
-            >
-              <GitMerge size={13} />
-              合并
-            </button>
-            <button
-              onClick={() => setActiveTab('columns')}
-              className={`flex flex-col items-center gap-1 rounded-lg py-2 transition-all ${
-                activeTab === 'columns'
-                  ? 'bg-white dark:bg-gray-800 font-semibold text-red-600 dark:text-red-400 shadow-xs'
-                  : 'hover:text-gray-800 dark:hover:text-gray-200'
-              }`}
-            >
-              <Trash2 size={13} />
-              删列
-            </button>
+            <span className="text-slate-500 dark:text-slate-400 tabular-nums whitespace-nowrap">
+              当前预览 <strong className="text-slate-900 dark:text-slate-100">{previewSheet.rowCount}</strong> 行 ×{' '}
+              <strong className="text-slate-900 dark:text-slate-100">{previewSheet.headers.length}</strong> 列
+            </span>
           </div>
 
-          {/* Tab Content Body */}
-          <div className="flex-1 overflow-y-auto p-4">
-            {/* 1. Quick Clean Tab */}
-            {activeTab === 'clean' && (
-              <div className="space-y-4">
-                <div className="rounded-xl border border-gray-200 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-800/50 p-3.5">
-                  <h4 className="flex items-center gap-1.5 text-xs font-semibold text-gray-800 dark:text-gray-200">
-                    <Sparkles size={14} className="text-blue-500" />
-                    数据去重
-                  </h4>
-                  <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">检测并删除重复行，保留第一条出现的记录。</p>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              disabled={steps.length === 0 || busy}
+              onClick={() => void handleUndo()}
+              className="inline-flex items-center gap-1 px-2 py-1 rounded border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 whitespace-nowrap"
+            >
+              <Undo2 className="w-3.5 h-3.5" />
+              撤销
+            </button>
+            <button
+              type="button"
+              disabled={steps.length === 0 || busy}
+              onClick={() => void handleReset()}
+              className="inline-flex items-center gap-1 px-2 py-1 rounded border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 whitespace-nowrap"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              重置
+            </button>
+            <button
+              type="button"
+              disabled={steps.length === 0 || busy}
+              onClick={() => void handleSaveRecipeFile()}
+              className="inline-flex items-center gap-1 px-2 py-1 rounded border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 whitespace-nowrap"
+            >
+              <Save className="w-3.5 h-3.5" />
+              保存步骤
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void handleLoadRecipeFile()}
+              className="inline-flex items-center gap-1 px-2 py-1 rounded border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 whitespace-nowrap"
+            >
+              <FolderOpen className="w-3.5 h-3.5" />
+              加载步骤
+            </button>
+            <button
+              type="button"
+              disabled={(steps.length === 0 && !tempResult) || busy}
+              onClick={() => void handleSaveAsNewSheet()}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-blue-600 hover:bg-blue-700 text-white font-medium disabled:opacity-40 whitespace-nowrap"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              另存为新工作表
+            </button>
+            <button
+              type="button"
+              disabled={steps.length === 0 || busy || Boolean(tempResult)}
+              onClick={() => setOverwriteConfirmOpen(true)}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-amber-400 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 font-medium disabled:opacity-40 whitespace-nowrap"
+            >
+              覆盖当前表
+            </button>
+          </div>
+        </div>
 
-                  <div className="mt-3">
-                    <label className="text-[11px] font-medium text-gray-500 dark:text-gray-400">依据列判定重复</label>
-                    <select
-                      value={dedupCol}
-                      onChange={(e) => setDedupCol(e.target.value)}
-                      className="mt-1 w-full rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 px-2.5 py-1.5 text-xs text-gray-700 dark:text-gray-200 outline-none"
+        {/* Recorded steps strip */}
+        {steps.length > 0 && (
+          <ol
+            data-testid="steps-list"
+            className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-slate-100 dark:border-slate-800"
+          >
+            {steps.map((s) => (
+              <li
+                key={s.stepIndex}
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800/80 text-blue-800 dark:text-blue-200 text-[11px]"
+              >
+                <span className="font-semibold tabular-nums">{s.stepIndex + 1}.</span>
+                <span>{s.label}</span>
+              </li>
+            ))}
+          </ol>
+        )}
+
+        {/* Carried steps replay offer */}
+        {showCarriedBanner && lastRecordedRecipe && (
+          <div
+            data-testid="carried-steps"
+            className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-lg bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800 text-blue-800 dark:text-blue-200"
+          >
+            <span className="inline-flex items-center gap-1.5">
+              <Play className="w-3.5 h-3.5" />
+              检测到刚记录的 {lastRecordedRecipe.length} 个步骤，是否直接在当前工作表重放？
+            </span>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void handleReplaySteps(lastRecordedRecipe)}
+                className="px-2.5 py-0.5 rounded bg-blue-600 text-white font-medium hover:bg-blue-700"
+              >
+                在当前表重放
+              </button>
+              <button
+                type="button"
+                onClick={() => setCarriedDismissedFor(activeSheet.sheetId)}
+                className="px-2 py-0.5 rounded border border-blue-300 dark:border-blue-700 hover:bg-blue-100 dark:hover:bg-blue-900/50"
+              >
+                忽略
+              </button>
+            </div>
+          </div>
+        )}
+      </header>
+
+      {/* Main split: left 6-tab tool panel + right live virtual preview */}
+      <div className="flex-1 min-h-0 flex overflow-hidden">
+        <aside className="w-[340px] shrink-0 h-full flex flex-col border-r border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0e1524] overflow-hidden">
+          {/* 6 compact tool tabs */}
+          <div className="grid grid-cols-3 gap-1 p-2 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#111827] text-xs shrink-0">
+            {(
+              [
+                { id: 'clean', label: '清洗', icon: Sparkles },
+                { id: 'filter', label: '筛选', icon: Filter },
+                { id: 'expr', label: '公式列', icon: Calculator },
+                { id: 'mask', label: '脱敏', icon: Shield },
+                { id: 'pivot', label: '透视表', icon: Table2 },
+                { id: 'compare', label: '对比/关联', icon: GitCompare },
+              ] as const
+            ).map((t) => {
+              const Icon = t.icon;
+              const active = toolTab === t.id;
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => setToolTab(t.id)}
+                  className={`flex items-center justify-center gap-1 py-1.5 px-1.5 rounded-md font-medium whitespace-nowrap transition-colors ${
+                    active
+                      ? 'bg-blue-600 text-white shadow-sm'
+                      : 'text-slate-700 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  <Icon className="w-3.5 h-3.5 shrink-0" />
+                  <span>{t.label}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Tool tab content */}
+          <div className="flex-1 overflow-y-auto p-3.5 space-y-4 text-xs">
+            {/* TAB 1: CLEAN */}
+            {toolTab === 'clean' && (
+              <>
+                <div className="space-y-2">
+                  <div className="font-semibold text-slate-700 dark:text-slate-200">一键规整</div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void executeStep({ type: 'trim' })}
+                      className="px-2.5 py-1.5 rounded-md border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-left font-medium"
                     >
-                      <option value="__ALL__">全部列均相同</option>
-                      {workingSheet?.headers.map((h) => (
-                        <option key={h} value={h}>
-                          仅依据 [{h}] 判定
-                        </option>
-                      ))}
-                    </select>
+                      修剪全部空格
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void executeStep({ type: 'removeEmptyRows' })}
+                      className="px-2.5 py-1.5 rounded-md border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-left font-medium"
+                    >
+                      清除空白行
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() =>
+                        void executeStep({
+                          type: 'normalizeNumbers',
+                          cols: workingSheet.headers,
+                        })
+                      }
+                      className="px-2.5 py-1.5 rounded-md border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-left font-medium"
+                    >
+                      统一数值格式
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() =>
+                        void executeStep({
+                          type: 'normalizeDates',
+                          cols: workingSheet.headers,
+                        })
+                      }
+                      className="px-2.5 py-1.5 rounded-md border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-left font-medium"
+                    >
+                      统一 ISO 日期
+                    </button>
                   </div>
+                </div>
 
+                {/* Dedupe */}
+                <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-2">
+                  <div className="font-semibold text-slate-700 dark:text-slate-200">
+                    去重（按 Excel 语义保留首行）
+                  </div>
+                  <select
+                    value={dedupeCol}
+                    onChange={(e) => setDedupeCol(e.target.value)}
+                    className="w-full px-2 py-1.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#111827]"
+                  >
+                    <option value="__ALL__">全部列均相同</option>
+                    {workingSheet.headers.map((h) => (
+                      <option key={h} value={h}>
+                        按列「{h}」去重
+                      </option>
+                    ))}
+                  </select>
                   <button
-                    onClick={handleRemoveDuplicates}
-                    className="mt-3 w-full rounded-lg bg-blue-600 py-1.5 text-xs font-medium text-white transition hover:bg-blue-700 active:scale-95"
+                    type="button"
+                    disabled={busy}
+                    onClick={() =>
+                      void executeStep({
+                        type: 'dedupe',
+                        cols: dedupeCol === '__ALL__' ? undefined : [dedupeCol],
+                      })
+                    }
+                    className="w-full py-1.5 rounded-md bg-blue-600 hover:bg-blue-700 text-white font-medium"
                   >
                     执行去重
                   </button>
                 </div>
 
-                <div className="rounded-xl border border-gray-200 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-800/50 p-3.5">
-                  <h4 className="text-xs font-semibold text-gray-800 dark:text-gray-200">清除空白行</h4>
-                  <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">移除整行单元格均为完全空白或无内容的无效行。</p>
-                  <button
-                    onClick={handleRemoveEmpty}
-                    className="mt-3 w-full rounded-lg border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 py-1.5 text-xs font-medium text-gray-700 dark:text-gray-200 transition hover:bg-gray-50 dark:hover:bg-gray-700 active:scale-95"
+                {/* Replace text */}
+                <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-2">
+                  <div className="font-semibold text-slate-700 dark:text-slate-200">查找替换</div>
+                  <select
+                    value={replaceCol}
+                    onChange={(e) => setReplaceCol(e.target.value)}
+                    className="w-full px-2 py-1.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#111827]"
                   >
-                    清除空白行
+                    {workingSheet.headers.map((h) => (
+                      <option key={h} value={h}>
+                        {h}
+                      </option>
+                    ))}
+                  </select>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <input
+                      type="text"
+                      value={replaceFind}
+                      onChange={(e) => setReplaceFind(e.target.value)}
+                      placeholder="查找内容"
+                      className="px-2 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0b0f19]"
+                    />
+                    <input
+                      type="text"
+                      value={replaceWith}
+                      onChange={(e) => setReplaceWith(e.target.value)}
+                      placeholder="替换为"
+                      className="px-2 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0b0f19]"
+                    />
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <label className="flex items-center gap-1.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={replaceCase}
+                        onChange={(e) => setReplaceCase(e.target.checked)}
+                      />
+                      <span>区分大小写</span>
+                    </label>
+                    <button
+                      type="button"
+                      disabled={busy || !replaceFind}
+                      onClick={() =>
+                        void executeStep({
+                          type: 'replaceText',
+                          col: replaceCol,
+                          find: replaceFind,
+                          replace: replaceWith,
+                          caseSensitive: replaceCase,
+                        })
+                      }
+                      className="px-3 py-1 rounded bg-slate-800 dark:bg-slate-700 text-white hover:bg-slate-700 disabled:opacity-40"
+                    >
+                      执行替换
+                    </button>
+                  </div>
+                </div>
+
+                {/* Split column */}
+                <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-2">
+                  <div className="font-semibold text-slate-700 dark:text-slate-200">
+                    按分隔符拆分列
+                  </div>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    <select
+                      value={splitCol}
+                      onChange={(e) => setSplitCol(e.target.value)}
+                      className="col-span-2 px-2 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#111827]"
+                    >
+                      {workingSheet.headers.map((h) => (
+                        <option key={h} value={h}>
+                          {h}
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      type="text"
+                      value={splitDelim}
+                      onChange={(e) => setSplitDelim(e.target.value)}
+                      placeholder="分隔符"
+                      className="px-2 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0b0f19]"
+                    />
+                  </div>
+                  <input
+                    type="text"
+                    value={splitNewCols}
+                    onChange={(e) => setSplitNewCols(e.target.value)}
+                    placeholder="新列名（逗号分隔，2~32 列）"
+                    className="w-full px-2 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0b0f19]"
+                  />
+                  <button
+                    type="button"
+                    disabled={busy || !splitDelim}
+                    onClick={() => {
+                      const newCols = splitNewCols
+                        .split(/[,，]/)
+                        .map((s) => s.trim())
+                        .filter(Boolean);
+                      void executeStep({
+                        type: 'splitColumn',
+                        col: splitCol,
+                        delimiter: splitDelim,
+                        newCols,
+                      });
+                    }}
+                    className="w-full py-1 rounded border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 font-medium"
+                  >
+                    拆分列
                   </button>
                 </div>
 
-                <div className="rounded-xl border border-gray-200 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-800/50 p-3.5">
-                  <h4 className="text-xs font-semibold text-gray-800 dark:text-gray-200">修剪空白字符</h4>
-                  <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">消除所有单元格两头多余的空格或回车字符。</p>
-                  <button
-                    onClick={handleTrimWhitespace}
-                    className="mt-3 w-full rounded-lg border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 py-1.5 text-xs font-medium text-gray-700 dark:text-gray-200 transition hover:bg-gray-50 dark:hover:bg-gray-700 active:scale-95"
+                {/* Fill missing */}
+                <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-2">
+                  <div className="font-semibold text-slate-700 dark:text-slate-200">空值处理</div>
+                  <select
+                    value={fillCol}
+                    onChange={(e) => setFillCol(e.target.value)}
+                    className="w-full px-2 py-1.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#111827]"
                   >
-                    修剪全部空格
+                    {workingSheet.headers.map((h) => (
+                      <option key={h} value={h}>
+                        {h}
+                      </option>
+                    ))}
+                  </select>
+                  <div className="flex items-center gap-1.5">
+                    <select
+                      value={fillStrategy}
+                      onChange={(e) =>
+                        setFillStrategy(e.target.value as 'drop_row' | 'default_value')
+                      }
+                      className="px-2 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#111827]"
+                    >
+                      <option value="default_value">填充默认值</option>
+                      <option value="drop_row">删除空值行</option>
+                    </select>
+                    {fillStrategy === 'default_value' && (
+                      <input
+                        type="text"
+                        value={fillDefault}
+                        onChange={(e) => setFillDefault(e.target.value)}
+                        className="flex-1 min-w-0 px-2 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0b0f19]"
+                      />
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() =>
+                      void executeStep({
+                        type: 'fillMissing',
+                        col: fillCol,
+                        strategy: fillStrategy,
+                        defaultValue: fillStrategy === 'default_value' ? fillDefault : undefined,
+                      })
+                    }
+                    className="w-full py-1 rounded border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 font-medium"
+                  >
+                    应用空值处理
                   </button>
                 </div>
-              </div>
+
+                {/* Delete columns */}
+                <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowDeleteCols((v) => !v)}
+                    className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-md border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 font-medium"
+                  >
+                    <span>删除列（选择待移除列）</span>
+                    <Trash2 className="w-3.5 h-3.5 text-rose-500" />
+                  </button>
+                  {showDeleteCols && (
+                    <div className="p-2 rounded border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#111827] space-y-2">
+                      <div className="max-h-36 overflow-y-auto space-y-1">
+                        {workingSheet.headers.map((h) => {
+                          const checked = deleteSelectedCols.includes(h);
+                          return (
+                            <label key={h} className="flex items-center gap-2 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={() =>
+                                  setDeleteSelectedCols((prev) =>
+                                    prev.includes(h) ? prev.filter((c) => c !== h) : [...prev, h],
+                                  )
+                                }
+                              />
+                              <span className="truncate">{h}</span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                      <button
+                        type="button"
+                        disabled={busy || deleteSelectedCols.length === 0}
+                        onClick={() => {
+                          const cols = [...deleteSelectedCols];
+                          setDeleteSelectedCols([]);
+                          void executeStep({ type: 'deleteColumns', cols });
+                        }}
+                        className="w-full py-1 rounded bg-rose-600 hover:bg-rose-700 text-white font-medium disabled:opacity-40"
+                      >
+                        删除所选 ({deleteSelectedCols.length})
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </>
             )}
 
-            {/* 2. Filter Tab */}
-            {activeTab === 'filter' && (
-              <div className="space-y-4">
+            {/* TAB 2: COMPOSITE FILTER */}
+            {toolTab === 'filter' && (
+              <div className="space-y-3">
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-gray-700 dark:text-gray-300">筛选规则</span>
-                  <select
-                    value={matchType}
-                    onChange={(e) => setMatchType(e.target.value as 'all' | 'any')}
-                    className="rounded border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 px-2 py-0.5 text-xs text-gray-600 dark:text-gray-300 outline-none"
-                  >
-                    <option value="all">满足所有条件 (AND)</option>
-                    <option value="any">满足任一条件 (OR)</option>
-                  </select>
-                </div>
-
-                {filterConditions.length === 0 ? (
-                  <p className="rounded-lg border border-dashed border-gray-200 dark:border-gray-800 p-4 text-center text-xs text-gray-400">
-                    暂无规则，点击下方添加筛选条件
-                  </p>
-                ) : (
-                  <div className="space-y-2.5">
-                    {filterConditions.map((cond) => (
-                      <div key={cond.id} className="rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-50/70 dark:bg-gray-800/70 p-2.5 space-y-2">
-                        <div className="flex items-center justify-between gap-2">
-                          <select
-                            value={cond.column}
-                            onChange={(e) => updateFilterRule(cond.id, { column: e.target.value })}
-                            className="w-1/2 rounded border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 px-2 py-1 text-xs text-gray-700 dark:text-gray-200 outline-none"
-                          >
-                            {workingSheet?.headers.map((h) => (
-                              <option key={h} value={h}>
-                                {h}
-                              </option>
-                            ))}
-                          </select>
-                          <select
-                            value={cond.operator}
-                            onChange={(e) =>
-                              updateFilterRule(cond.id, { operator: e.target.value as FilterOperator })
-                            }
-                            className="w-1/2 rounded border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 px-2 py-1 text-xs text-gray-700 dark:text-gray-200 outline-none"
-                          >
-                            <option value="contains">包含</option>
-                            <option value="notContains">不包含</option>
-                            <option value="equals">等于</option>
-                            <option value="notEquals">不等于</option>
-                            <option value="greaterThan">&gt; 大于</option>
-                            <option value="lessThan">&lt; 小于</option>
-                            <option value="greaterThanOrEqual">&gt;= 大于等于</option>
-                            <option value="lessThanOrEqual">&lt;= 小于等于</option>
-                            <option value="isEmpty">为空</option>
-                            <option value="isNotEmpty">非空</option>
-                          </select>
-                        </div>
-                        <div className="flex items-center gap-1.5">
-                          {!['isEmpty', 'isNotEmpty'].includes(cond.operator) ? (
-                            <input
-                              type="text"
-                              value={cond.value}
-                              onChange={(e) => updateFilterRule(cond.id, { value: e.target.value })}
-                              placeholder="比对值..."
-                              className="flex-1 rounded border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 px-2.5 py-1 text-xs text-gray-800 dark:text-gray-200 outline-none focus:border-blue-400"
-                            />
-                          ) : (
-                            <span className="flex-1 text-[11px] text-gray-400 dark:text-gray-500 italic py-1">
-                              无需输入比对值 (判断空值状态)
-                            </span>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => removeFilterRule(cond.id)}
-                            className="rounded p-1 text-gray-400 hover:text-red-500 hover:bg-gray-100 dark:hover:bg-gray-800 transition"
-                            title="删除该条件"
-                          >
-                            <Trash2 size={13} />
-                          </button>
-                        </div>
-                      </div>
+                  <span className="font-semibold text-slate-700 dark:text-slate-200">
+                    组合逻辑
+                  </span>
+                  <div className="inline-flex rounded border border-slate-300 dark:border-slate-700 overflow-hidden">
+                    {(['AND', 'OR'] as const).map((logic) => (
+                      <button
+                        key={logic}
+                        type="button"
+                        onClick={() => setFilterLogic(logic)}
+                        className={`px-2.5 py-0.5 ${
+                          filterLogic === logic
+                            ? 'bg-blue-600 text-white'
+                            : 'bg-white dark:bg-[#0b0f19] text-slate-600 dark:text-slate-300'
+                        }`}
+                      >
+                        {logic === 'AND' ? '且 (AND)' : '或 (OR)'}
+                      </button>
                     ))}
                   </div>
-                )}
+                </div>
+
+                <div className="space-y-2">
+                  {filterRules.map((rule, idx) => (
+                    <div
+                      key={idx}
+                      className="p-2 rounded border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#111827] space-y-1.5"
+                    >
+                      <div className="flex items-center gap-1">
+                        <select
+                          value={rule.col}
+                          onChange={(e) =>
+                            setFilterRules((prev) =>
+                              prev.map((r, i) => (i === idx ? { ...r, col: e.target.value } : r)),
+                            )
+                          }
+                          className="flex-1 min-w-0 px-1.5 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0b0f19]"
+                        >
+                          {workingSheet.headers.map((h) => (
+                            <option key={h} value={h}>
+                              {h}
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          type="button"
+                          onClick={() => setFilterRules((prev) => prev.filter((_, i) => i !== idx))}
+                          aria-label="移除筛选条件"
+                          className="p-1 text-slate-400 hover:text-rose-500"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <select
+                          value={rule.op}
+                          onChange={(e) =>
+                            setFilterRules((prev) =>
+                              prev.map((r, i) =>
+                                i === idx ? { ...r, op: e.target.value as FilterOperator } : r,
+                              ),
+                            )
+                          }
+                          className="px-1.5 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0b0f19]"
+                        >
+                          {FILTER_OPS.map((o) => (
+                            <option key={o.value} value={o.value}>
+                              {o.label}
+                            </option>
+                          ))}
+                        </select>
+                        {rule.op !== 'is_empty' && rule.op !== 'not_empty' && (
+                          <input
+                            type="text"
+                            value={rule.value}
+                            onChange={(e) =>
+                              setFilterRules((prev) =>
+                                prev.map((r, i) =>
+                                  i === idx ? { ...r, value: e.target.value } : r,
+                                ),
+                              )
+                            }
+                            placeholder="比较值"
+                            className="flex-1 min-w-0 px-2 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0b0f19]"
+                          />
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
 
                 <div className="flex items-center gap-2">
                   <button
-                    onClick={addFilterRule}
-                    className="flex flex-1 items-center justify-center gap-1 rounded-lg border border-dashed border-gray-300 dark:border-gray-700 py-1.5 text-xs text-gray-600 dark:text-gray-400 transition hover:border-blue-400 hover:text-blue-600 dark:hover:text-blue-400"
+                    type="button"
+                    disabled={filterRules.length >= 20}
+                    onClick={() =>
+                      setFilterRules((prev) => [
+                        ...prev,
+                        { col: workingSheet.headers[0] ?? '', op: 'contains', value: '' },
+                      ])
+                    }
+                    className="flex-1 py-1.5 rounded border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
                   >
-                    <PlusCircle size={13} /> 添加筛选条件
+                    + 添加筛选条件
                   </button>
-
-                  {filterConditions.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setFilterConditions([]);
-                        showToast('已清空筛选条件', 'info');
-                      }}
-                      className="rounded-lg border border-gray-200 dark:border-gray-700 px-3 py-1.5 text-xs text-gray-500 dark:text-gray-400 hover:text-red-500 dark:hover:text-red-400 transition cursor-pointer"
-                      title="仅清空上方筛选条件（不影响已执行的其他步骤）"
-                    >
-                      清空条件
-                    </button>
-                  )}
-                </div>
-
-                {filterConditions.length > 0 && (
                   <button
-                    onClick={handleApplyFilter}
-                    className="w-full rounded-lg bg-blue-600 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-blue-700 active:scale-95"
+                    type="button"
+                    onClick={() => setFilterRules([])}
+                    className="px-3 py-1.5 rounded border border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
                   >
-                    应用筛选规则
+                    清空条件
                   </button>
-                )}
-              </div>
-            )}
-
-            {/* 3. Compute Column Tab */}
-            {activeTab === 'compute' && (
-              <div className="space-y-4">
-                <div>
-                  <label className="text-xs font-medium text-gray-600 dark:text-gray-400">新列名称</label>
-                  <input
-                    type="text"
-                    value={newColName}
-                    onChange={(e) => setNewColName(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
-                        e.preventDefault();
-                        handleAddComputedColumn();
-                      }
-                    }}
-                    placeholder="如：利润率 或 组合全称"
-                    className="mt-1 w-full rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 px-3 py-1.5 text-xs text-gray-800 dark:text-gray-200 outline-none focus:border-blue-400"
-                  />
                 </div>
-
-                <div>
-                  <label className="text-xs font-medium text-gray-600 dark:text-gray-400">运算方式</label>
-                  <div className="mt-1 grid grid-cols-2 gap-2">
-                    <button
-                      onClick={() => setComputeType('calc')}
-                      className={`rounded-lg border py-1.5 text-xs transition ${
-                        computeType === 'calc'
-                          ? 'border-blue-500 bg-blue-50 dark:bg-blue-900/40 font-semibold text-blue-700 dark:text-blue-300'
-                          : 'border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 text-gray-600 dark:text-gray-400'
-                      }`}
-                    >
-                      数值四则运算
-                    </button>
-                    <button
-                      onClick={() => setComputeType('combine')}
-                      className={`rounded-lg border py-1.5 text-xs transition ${
-                        computeType === 'combine'
-                          ? 'border-blue-500 bg-blue-50 dark:bg-blue-900/40 font-semibold text-blue-700 dark:text-blue-300'
-                          : 'border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 text-gray-600 dark:text-gray-400'
-                      }`}
-                    >
-                      文本拼接
-                    </button>
-                  </div>
-                </div>
-
-                {computeType === 'calc' ? (
-                  <div className="space-y-2.5 rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-50/60 dark:bg-gray-800/60 p-3">
-                    <label className="block text-xs font-medium text-gray-500 dark:text-gray-400">列 A</label>
-                    <select
-                      value={computeColA}
-                      onChange={(e) => setComputeColA(e.target.value)}
-                      className="w-full rounded border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 px-2 py-1 text-xs text-gray-800 dark:text-gray-200 outline-none"
-                    >
-                      {workingSheet?.headers.map((h) => (
-                        <option key={h} value={h}>
-                          {h}
-                        </option>
-                      ))}
-                    </select>
-
-                    <label className="block text-xs font-medium text-gray-500 dark:text-gray-400">运算符</label>
-                    <select
-                      value={calcOperator}
-                      onChange={(e) => setCalcOperator(e.target.value as '+' | '-' | '*' | '/')}
-                      className="w-full rounded border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 px-2 py-1 text-xs text-gray-800 dark:text-gray-200 outline-none"
-                    >
-                      <option value="+">+ (相加)</option>
-                      <option value="-">- (相减)</option>
-                      <option value="*">* (相乘)</option>
-                      <option value="/">/ (相除)</option>
-                    </select>
-
-                    <label className="block text-xs font-medium text-gray-500 dark:text-gray-400">列 B</label>
-                    <select
-                      value={computeColB}
-                      onChange={(e) => setComputeColB(e.target.value)}
-                      className="w-full rounded border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 px-2 py-1 text-xs text-gray-800 dark:text-gray-200 outline-none"
-                    >
-                      {workingSheet?.headers.map((h) => (
-                        <option key={h} value={h}>
-                          {h}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                ) : (
-                  <div className="space-y-2.5 rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-50/60 dark:bg-gray-800/60 p-3">
-                    <label className="block text-xs font-medium text-gray-500 dark:text-gray-400">前置列</label>
-                    <select
-                      value={computeColA}
-                      onChange={(e) => setComputeColA(e.target.value)}
-                      className="w-full rounded border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 px-2 py-1 text-xs text-gray-800 dark:text-gray-200 outline-none"
-                    >
-                      {workingSheet?.headers.map((h) => (
-                        <option key={h} value={h}>
-                          {h}
-                        </option>
-                      ))}
-                    </select>
-
-                    <label className="block text-xs font-medium text-gray-500 dark:text-gray-400">分隔符号</label>
-                    <input
-                      type="text"
-                      value={combineSep}
-                      onChange={(e) => setCombineSep(e.target.value)}
-                      className="w-full rounded border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 px-2 py-1 text-xs text-gray-800 dark:text-gray-200 outline-none"
-                    />
-
-                    <label className="block text-xs font-medium text-gray-500 dark:text-gray-400">后置列</label>
-                    <select
-                      value={computeColB}
-                      onChange={(e) => setComputeColB(e.target.value)}
-                      className="w-full rounded border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 px-2 py-1 text-xs text-gray-800 dark:text-gray-200 outline-none"
-                    >
-                      {workingSheet?.headers.map((h) => (
-                        <option key={h} value={h}>
-                          {h}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                )}
 
                 <button
-                  onClick={handleAddComputedColumn}
-                  className="w-full rounded-lg bg-blue-600 py-1.5 text-xs font-medium text-white transition hover:bg-blue-700 active:scale-95"
+                  type="button"
+                  disabled={busy || filterRules.length === 0}
+                  onClick={() =>
+                    void executeStep({
+                      type: 'filter',
+                      logic: filterLogic,
+                      conditions: filterRules.map((r) => ({
+                        col: r.col,
+                        op: r.op,
+                        value:
+                          r.op === 'is_empty' || r.op === 'not_empty' ? undefined : r.value,
+                      })),
+                    })
+                  }
+                  className="w-full py-1.5 rounded-md bg-blue-600 hover:bg-blue-700 text-white font-medium disabled:opacity-40"
                 >
-                  生成并添加该列
+                  执行筛选
                 </button>
               </div>
             )}
 
-            {/* 4. Pivot Table Tab */}
-            {activeTab === 'pivot' && (
-              <div className="space-y-3" data-testid="pivot-panel">
-                <div className="rounded-xl border border-gray-200 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-800/50 p-3.5 space-y-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <h4 className="flex items-center gap-1.5 text-xs font-semibold text-gray-800 dark:text-gray-200">
-                      <Grid3X3 size={14} className="text-amber-500" />
-                      数据透视表
-                    </h4>
-                    {pivotStep && (
-                      <span className="text-[11px] text-amber-600 dark:text-amber-400">
-                        修改条件后点击重新生成
-                      </span>
-                    )}
+            {/* TAB 3: AST COMPUTED EXPRESSION */}
+            {toolTab === 'expr' && (
+              <div className="space-y-3">
+                <div>
+                  <label className="block text-slate-600 dark:text-slate-300 mb-1">新列名</label>
+                  <input
+                    type="text"
+                    value={exprNewCol}
+                    onChange={(e) => setExprNewCol(e.target.value)}
+                    placeholder="如：毛利率 / 客户分级"
+                    className="w-full px-2 py-1.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0b0f19]"
+                  />
+                </div>
+
+                <div>
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400 mb-1">
+                    点击插入列引用（支持 27 个白名单函数）
                   </div>
-
-                  {/* Zone 1: 行维度 (Rows) */}
-                  <div className="space-y-2 rounded-lg border border-gray-200/80 dark:border-gray-700/80 bg-white/70 dark:bg-gray-900/70 p-2.5">
-                    <span className="flex items-center gap-1 text-[11px] font-semibold text-blue-600 dark:text-blue-400">
-                      <Layers size={12} />
-                      行维度配置 (Rows)
-                    </span>
-                    <div>
-                      <label className="text-[10px] text-gray-500 dark:text-gray-400">主要行分组</label>
-                      <select
-                        value={pivotRow}
-                        onChange={(e) => setPivotRow(e.target.value)}
-                        className="mt-0.5 w-full rounded border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 px-2 py-1 text-xs text-gray-800 dark:text-gray-200 outline-none"
-                      >
-                        {pivotInputSheet?.headers.map((h) => (
-                          <option key={h} value={h}>
-                            {h}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-
-                    <div>
-                      <label className="text-[10px] text-gray-500 dark:text-gray-400">次级行分组 (多层级展开，可选)</label>
-                      <select
-                        value={pivotSubRow}
-                        onChange={(e) => setPivotSubRow(e.target.value)}
-                        className="mt-0.5 w-full rounded border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 px-2 py-1 text-xs text-gray-800 dark:text-gray-200 outline-none"
-                      >
-                        <option value="__NONE__">无 (单层行维度)</option>
-                        {pivotInputSheet?.headers
-                          .filter((h) => h !== pivotRow)
-                          .map((h) => (
-                            <option key={h} value={h}>
-                              {h}
-                            </option>
-                          ))}
-                      </select>
-                    </div>
-                  </div>
-
-                  {/* Zone 2: 列维度 (Columns) */}
-                  <div className="space-y-1.5 rounded-lg border border-gray-200/80 dark:border-gray-700/80 bg-white/70 dark:bg-gray-900/70 p-2.5">
-                    <span className="flex items-center gap-1 text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
-                      <SlidersHorizontal size={12} />
-                      列交叉维度 (Columns)
-                    </span>
-                    <select
-                      value={pivotCol}
-                      onChange={(e) => setPivotCol(e.target.value)}
-                      className="mt-0.5 w-full rounded border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 px-2 py-1 text-xs text-gray-800 dark:text-gray-200 outline-none"
-                    >
-                      <option value="__NONE__">不使用列交叉 (单表汇总)</option>
-                      {pivotInputSheet?.headers
-                        .filter((h) => h !== pivotRow && h !== pivotSubRow)
-                        .map((h) => (
-                          <option key={h} value={h}>
-                            {h}
-                          </option>
-                        ))}
-                    </select>
-                  </div>
-
-                  {/* Zone 3: 值指标与计算 (Values) */}
-                  <div className="space-y-2 rounded-lg border border-gray-200/80 dark:border-gray-700/80 bg-white/70 dark:bg-gray-900/70 p-2.5">
-                    <span className="flex items-center gap-1 text-[11px] font-semibold text-amber-600 dark:text-amber-400">
-                      <Calculator size={12} />
-                      值指标与聚合计算 (Values)
-                    </span>
-                    <div className="grid grid-cols-2 gap-2">
-                      <div>
-                        <label className="text-[10px] text-gray-500 dark:text-gray-400">统计字段</label>
-                        <select
-                          value={pivotVal}
-                          onChange={(e) => setPivotVal(e.target.value)}
-                          className="mt-0.5 w-full rounded border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 px-2 py-1 text-xs text-gray-800 dark:text-gray-200 outline-none"
-                        >
-                          {pivotInputSheet?.headers
-                            .filter((h) => h !== pivotRow && h !== pivotSubRow && h !== pivotCol)
-                            .map((h) => (
-                              <option key={h} value={h}>
-                                {h}
-                              </option>
-                            ))}
-                        </select>
-                      </div>
-
-                      <div>
-                        <label className="text-[10px] text-gray-500 dark:text-gray-400">聚合计算函数</label>
-                        <select
-                          value={pivotAgg}
-                          onChange={(e) => setPivotAgg(e.target.value as PivotAggType)}
-                          className="mt-0.5 w-full rounded border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 px-2 py-1 text-xs text-gray-800 dark:text-gray-200 outline-none"
-                        >
-                          <option value="sum">求和 (SUM)</option>
-                          <option value="avg">平均值 (AVG)</option>
-                          <option value="count">计数 (COUNT)</option>
-                          <option value="distinct">去重唯一计数 (DISTINCT)</option>
-                          <option value="max">最大值 (MAX)</option>
-                          <option value="min">最小值 (MIN)</option>
-                        </select>
-                      </div>
-                    </div>
-
-                    <div>
-                      <label className="text-[10px] text-gray-500 dark:text-gray-400 flex items-center gap-1">
-                        <Percent size={10} />
-                        值显示方式 (Show Values As)
-                      </label>
-                      <select
-                        value={pivotValueMode}
-                        onChange={(e) => setPivotValueMode(e.target.value as PivotValueMode)}
-                        className="mt-0.5 w-full rounded border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 px-2 py-1 text-xs text-gray-800 dark:text-gray-200 outline-none"
-                      >
-                        <option value="raw">原始统计数值</option>
-                        <option value="percent_total">占总计百分比 (% of Grand Total)</option>
-                        <option value="percent_row">占行汇总百分比 (% of Row Total)</option>
-                        <option value="percent_col">占列汇总百分比 (% of Column Total)</option>
-                      </select>
-                    </div>
-                  </div>
-
-                  {/* Zone 4: 筛选、排序与总计选项 */}
-                  <div className="space-y-2 rounded-lg border border-gray-200/80 dark:border-gray-700/80 bg-white/70 dark:bg-gray-900/70 p-2.5">
-                    <span className="flex items-center gap-1 text-[11px] font-semibold text-purple-600 dark:text-purple-400">
-                      <Filter size={12} />
-                      前置过滤与排序控制
-                    </span>
-
-                    <div className="grid grid-cols-2 gap-2">
-                      <div>
-                        <label className="text-[10px] text-gray-500 dark:text-gray-400">筛选维度 (可选)</label>
-                        <select
-                          value={pivotFilterField}
-                          onChange={(e) => {
-                            setPivotFilterField(e.target.value);
-                            setPivotFilterVal('__ALL__');
-                          }}
-                          className="mt-0.5 w-full rounded border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 px-2 py-1 text-xs text-gray-800 dark:text-gray-200 outline-none"
-                        >
-                          <option value="__NONE__">不筛选 (全部数据)</option>
-                          {pivotInputSheet?.headers.map((h) => (
-                            <option key={h} value={h}>
-                              {h}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-
-                      <div>
-                        <label className="text-[10px] text-gray-500 dark:text-gray-400">筛选取值</label>
-                        <select
-                          value={pivotFilterVal}
-                          onChange={(e) => setPivotFilterVal(e.target.value)}
-                          disabled={pivotFilterField === '__NONE__'}
-                          className="mt-0.5 w-full rounded border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 px-2 py-1 text-xs text-gray-800 dark:text-gray-200 outline-none disabled:opacity-50"
-                        >
-                          <option value="__ALL__">包含所有取值</option>
-                          {pivotFilterOptions.map((opt) => (
-                            <option key={opt} value={opt}>
-                              {opt}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                    </div>
-
-                    <div>
-                      <label className="text-[10px] text-gray-500 dark:text-gray-400 flex items-center gap-1">
-                        <ArrowUpDown size={10} />
-                        排序规则
-                      </label>
-                      <select
-                        value={pivotSort}
-                        onChange={(e) => setPivotSort(e.target.value as PivotSortOrder)}
-                        className="mt-0.5 w-full rounded border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 px-2 py-1 text-xs text-gray-800 dark:text-gray-200 outline-none"
-                      >
-                        <option value="default">默认数据顺序</option>
-                        <option value="dim_asc">行维度升序 (A-Z)</option>
-                        <option value="dim_desc">行维度降序 (Z-A)</option>
-                        <option value="val_desc">数值降序 (从大到小)</option>
-                        <option value="val_asc">数值升序 (从小到大)</option>
-                      </select>
-                    </div>
-
-                    <div className="flex items-center gap-4 pt-1">
-                      <label className="flex cursor-pointer items-center gap-1.5 text-[11px] text-gray-600 dark:text-gray-300">
-                        <input
-                          type="checkbox"
-                          checked={pivotShowRowTotal}
-                          onChange={(e) => setPivotShowRowTotal(e.target.checked)}
-                          className="rounded text-blue-600"
-                        />
-                        显示行汇总
-                      </label>
-                      <label className="flex cursor-pointer items-center gap-1.5 text-[11px] text-gray-600 dark:text-gray-300">
-                        <input
-                          type="checkbox"
-                          checked={pivotShowColTotal}
-                          onChange={(e) => setPivotShowColTotal(e.target.checked)}
-                          className="rounded text-blue-600"
-                        />
-                        显示列总计
-                      </label>
-                    </div>
-                  </div>
-
-                  {/* Actions */}
-                  <div className="flex flex-col gap-2 pt-1">
-                    <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap gap-1 max-h-24 overflow-y-auto">
+                    {workingSheet.headers.map((h) => (
                       <button
+                        key={h}
                         type="button"
-                        onClick={handleApplyPivot}
-                        className="flex-1 flex items-center justify-center gap-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white py-2 text-xs font-semibold shadow-xs transition active:scale-95 cursor-pointer"
+                        onClick={() => setExprText((prev) => `${prev}[${h.replace(/\]/g, ']]')}]`)}
+                        className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 hover:bg-blue-100 dark:hover:bg-blue-900/50 text-[11px] font-mono"
                       >
-                        <Grid3X3 size={13} />
-                        生成并预览透视表
+                        [{h}]
                       </button>
-                      {pivotStep && (
-                        <button
-                          type="button"
-                          onClick={handleUndoStep}
-                          className="flex items-center gap-1 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 hover:bg-gray-50 dark:hover:bg-gray-800 text-gray-600 dark:text-gray-300 px-3 py-2 text-xs font-medium transition active:scale-95 cursor-pointer"
-                          title="退出透视预览，回到透视前的数据"
-                        >
-                          <RotateCcw size={12} />
-                          返回源表
-                        </button>
-                      )}
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={handlePivotToChart}
-                      disabled={!workingSheet}
-                      className="flex items-center justify-center gap-1.5 w-full rounded-lg bg-blue-600 hover:bg-blue-700 text-white py-1.5 text-xs font-semibold shadow-xs transition active:scale-95 disabled:opacity-50 cursor-pointer"
-                      title="将当前透视表存为工作表并直接跳转到图表页面制作可视化"
-                    >
-                      <BarChart3 size={13} />
-                      以透视表绘制图表
-                    </button>
-
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => handleOpenExportPivot('xlsx')}
-                        disabled={!workingSheet}
-                        className="flex-1 flex items-center justify-center gap-1 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 hover:bg-gray-50 dark:hover:bg-gray-800 text-gray-700 dark:text-gray-200 py-1.5 text-xs font-medium transition active:scale-95 disabled:opacity-50 cursor-pointer"
-                      >
-                        <Download size={12} className="text-emerald-500" />
-                        导出 Excel
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => handleOpenExportPivot('csv')}
-                        disabled={!workingSheet}
-                        className="flex-1 flex items-center justify-center gap-1 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 hover:bg-gray-50 dark:hover:bg-gray-800 text-gray-700 dark:text-gray-200 py-1.5 text-xs font-medium transition active:scale-95 disabled:opacity-50 cursor-pointer"
-                      >
-                        <Download size={12} className="text-violet-500" />
-                        导出 CSV
-                      </button>
-                    </div>
+                    ))}
                   </div>
                 </div>
+
+                <div>
+                  <label className="block text-slate-600 dark:text-slate-300 mb-1">表达式</label>
+                  <textarea
+                    rows={4}
+                    value={exprText}
+                    onChange={(e) => setExprText(e.target.value)}
+                    placeholder='例如：ROUND([金额] * 1.13, 2) 或 IF([金额] >= 1000, "大额", "常规")'
+                    className="w-full px-2.5 py-2 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0b0f19] font-mono text-xs focus:outline-none focus:ring-1 focus:ring-blue-500"
+                  />
+                </div>
+
+                {/* Live 5-row AST validation preview */}
+                {exprPreview && (
+                  <div
+                    className={`p-2.5 rounded-lg border text-[11px] ${
+                      exprPreview.ok
+                        ? 'border-emerald-200 dark:border-emerald-800/80 bg-emerald-50/70 dark:bg-emerald-950/30'
+                        : 'border-rose-200 dark:border-rose-800/80 bg-rose-50/70 dark:bg-rose-950/30 text-rose-700 dark:text-rose-300'
+                    }`}
+                  >
+                    {exprPreview.ok && exprPreview.samples ? (
+                      <>
+                        <div className="font-semibold text-emerald-700 dark:text-emerald-300 mb-1">
+                          前 {exprPreview.samples.length} 行实时预览：
+                        </div>
+                        <ul className="space-y-0.5 font-mono text-slate-800 dark:text-slate-200">
+                          {exprPreview.samples.map((s, idx) => (
+                            <li key={idx}>
+                              #{idx + 1}: {s === '' ? '(空)' : s}
+                            </li>
+                          ))}
+                        </ul>
+                      </>
+                    ) : (
+                      <div>{exprPreview.error?.message ?? '表达式语法校验失败'}</div>
+                    )}
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  disabled={busy || !exprNewCol.trim() || !exprText.trim() || exprPreview?.ok === false}
+                  onClick={() =>
+                    void executeStep({
+                      type: 'computeExpr',
+                      newCol: exprNewCol.trim(),
+                      expr: exprText.trim(),
+                    })
+                  }
+                  className="w-full py-1.5 rounded-md bg-blue-600 hover:bg-blue-700 text-white font-medium disabled:opacity-40"
+                >
+                  生成计算列
+                </button>
               </div>
             )}
 
-            {/* 5. Data Masking Tab */}
-            {activeTab === 'mask' && (
-              <div className="space-y-4">
-                <div className="rounded-xl border border-gray-200 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-800/50 p-3.5 space-y-3">
-                  <h4 className="flex items-center gap-1.5 text-xs font-semibold text-gray-800 dark:text-gray-200">
-                    <ShieldCheck size={14} className="text-emerald-500" />
-                    敏感数据打码脱敏
-                  </h4>
-                  <p className="text-xs text-gray-500 dark:text-gray-400">保护隐私数据，适用于演示、外部汇报或脱敏导出。</p>
+            {/* TAB 4: PII MASKING */}
+            {toolTab === 'mask' && (
+              <div className="space-y-3">
+                <div>
+                  <label className="block text-slate-600 dark:text-slate-300 mb-1">目标脱敏列</label>
+                  <select
+                    value={maskCol}
+                    onChange={(e) => setMaskCol(e.target.value)}
+                    className="w-full px-2 py-1.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#111827]"
+                  >
+                    {workingSheet.headers.map((h) => (
+                      <option key={h} value={h}>
+                        {h}
+                      </option>
+                    ))}
+                  </select>
+                </div>
 
-                  <div>
-                    <label className="text-[11px] font-medium text-gray-500 dark:text-gray-400">选择脱敏目标列</label>
-                    <select
-                      value={maskCol}
-                      onChange={(e) => setMaskCol(e.target.value)}
-                      className="mt-1 w-full rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 px-2.5 py-1.5 text-xs text-gray-700 dark:text-gray-200 outline-none"
-                    >
-                      {workingSheet?.headers.map((h) => (
+                <div>
+                  <label className="block text-slate-600 dark:text-slate-300 mb-1">脱敏策略</label>
+                  <select
+                    value={maskStrategy}
+                    onChange={(e) => setMaskStrategy(e.target.value as MaskStrategy)}
+                    className="w-full px-2 py-1.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#111827]"
+                  >
+                    <option value="phone">手机号（138****8888）</option>
+                    <option value="id_card">身份证号（保留前 3 后 4 位）</option>
+                    <option value="name">姓名（保留首字 + **）</option>
+                    <option value="email">电子邮箱（保留首字母与域名）</option>
+                    <option value="all">全部隐藏（******）</option>
+                  </select>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={busy || !maskCol}
+                  onClick={() =>
+                    void executeStep({
+                      type: 'mask',
+                      col: maskCol,
+                      strategy: maskStrategy,
+                    })
+                  }
+                  className="w-full py-1.5 rounded-md bg-blue-600 hover:bg-blue-700 text-white font-medium disabled:opacity-40"
+                >
+                  执行合规脱敏
+                </button>
+              </div>
+            )}
+
+            {/* TAB 5: MULTI-METRIC PIVOT TABLE */}
+            {toolTab === 'pivot' && (
+              <div data-testid="pivot-panel" className="space-y-3">
+                <div>
+                  <label className="block text-slate-600 dark:text-slate-300 mb-1">
+                    主行维度（必填）
+                  </label>
+                  <select
+                    value={pivotRow1}
+                    onChange={(e) => setPivotRow1(e.target.value)}
+                    className="w-full px-2 py-1.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#111827]"
+                  >
+                    {pivotSourceHeaders.map((h) => (
+                      <option key={h} value={h}>
+                        {h}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-slate-600 dark:text-slate-300 mb-1">
+                    二级行维度（可选）
+                  </label>
+                  <select
+                    value={pivotRow2}
+                    onChange={(e) => setPivotRow2(e.target.value)}
+                    className="w-full px-2 py-1.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#111827]"
+                  >
+                    <option value="">（无二级行维度）</option>
+                    {pivotSourceHeaders
+                      .filter((h) => h !== pivotRow1)
+                      .map((h) => (
                         <option key={h} value={h}>
                           {h}
                         </option>
                       ))}
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="text-[11px] font-medium text-gray-500 dark:text-gray-400">脱敏规则类型</label>
-                    <select
-                      value={maskType}
-                      onChange={(e) => setMaskType(e.target.value as MaskType)}
-                      className="mt-1 w-full rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 px-2.5 py-1.5 text-xs text-gray-700 dark:text-gray-200 outline-none"
-                    >
-                      <option value="phone">手机号掩码 (如 138****5678)</option>
-                      <option value="idcard">身份证号掩码 (前6后4, 中间****)</option>
-                      <option value="name">中文姓名打码 (如 张*丰)</option>
-                      <option value="email">电子邮箱掩码 (如 a***e@domain.com)</option>
-                      <option value="all">整段文本全遮蔽 (******)</option>
-                    </select>
-                  </div>
-
-                  <button
-                    onClick={handleApplyMask}
-                    className="w-full rounded-lg bg-emerald-600 py-1.5 text-xs font-medium text-white transition hover:bg-emerald-700 active:scale-95"
-                  >
-                    执行字段脱敏
-                  </button>
+                  </select>
                 </div>
-              </div>
-            )}
 
-            {/* 6. Multi-table Join & Merge Tab */}
-            {activeTab === 'join' && (
-              <div className="space-y-4">
-                <div className="rounded-xl border border-gray-200 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-800/50 p-3.5 space-y-3">
-                  <h4 className="flex items-center gap-1.5 text-xs font-semibold text-gray-800 dark:text-gray-200">
-                    <GitMerge size={14} className="text-indigo-500" />
-                    多表关联与拼接
-                  </h4>
-
-                  <div className="grid grid-cols-3 gap-2">
-                    <button
-                      onClick={() => setMergeMode('join')}
-                      className={`rounded-lg border py-1.5 text-xs transition ${
-                        mergeMode === 'join'
-                          ? 'border-indigo-500 bg-indigo-50 dark:bg-indigo-900/40 font-semibold text-indigo-700 dark:text-indigo-300'
-                          : 'border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 text-gray-600 dark:text-gray-400'
-                      }`}
-                    >
-                      横向关联 (JOIN)
-                    </button>
-                    <button
-                      onClick={() => setMergeMode('union')}
-                      className={`rounded-lg border py-1.5 text-xs transition ${
-                        mergeMode === 'union'
-                          ? 'border-indigo-500 bg-indigo-50 dark:bg-indigo-900/40 font-semibold text-indigo-700 dark:text-indigo-300'
-                          : 'border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 text-gray-600 dark:text-gray-400'
-                      }`}
-                    >
-                      纵向拼接 (Union)
-                    </button>
-                    <button
-                      onClick={() => setMergeMode('compare')}
-                      data-testid="merge-mode-compare"
-                      className={`rounded-lg border py-1.5 text-xs transition ${
-                        mergeMode === 'compare'
-                          ? 'border-indigo-500 bg-indigo-50 dark:bg-indigo-900/40 font-semibold text-indigo-700 dark:text-indigo-300'
-                          : 'border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 text-gray-600 dark:text-gray-400'
-                      }`}
-                    >
-                      对比差异
-                    </button>
-                  </div>
-
-                  <div>
-                    <label className="text-[11px] font-medium text-gray-500 dark:text-gray-400">选择要关联的目标文件</label>
-                    <select
-                      value={targetFileIdx}
-                      onChange={(e) => {
-                        setTargetFileIdx(Number(e.target.value));
-                        setTargetSheetIdx(0);
-                      }}
-                      className="mt-1 w-full rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 px-2.5 py-1.5 text-xs text-gray-800 dark:text-gray-200 outline-none"
-                    >
-                      {files.map((f, i) => (
-                        <option key={i} value={i}>
-                          {f.fileName}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  {targetFile && targetFile.sheets.length > 1 && (
-                    <div>
-                      <label className="text-[11px] font-medium text-gray-500 dark:text-gray-400">选择目标工作表</label>
-                      <select
-                        value={targetSheetIdx}
-                        onChange={(e) => setTargetSheetIdx(Number(e.target.value))}
-                        className="mt-1 w-full rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 px-2.5 py-1.5 text-xs text-gray-800 dark:text-gray-200 outline-none"
-                      >
-                        {targetFile.sheets.map((s, i) => (
-                          <option key={i} value={i}>
-                            {s.name}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  )}
-
-                  {mergeMode === 'join' ? (
-                    <div className="space-y-2 border-t border-gray-200 dark:border-gray-700 pt-2.5">
-                      <div>
-                        <label className="text-[11px] font-medium text-gray-500 dark:text-gray-400">主表关联键 (当前表)</label>
-                        <select
-                          value={joinKeyA}
-                          onChange={(e) => setJoinKeyA(e.target.value)}
-                          className="mt-1 w-full rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 px-2 py-1 text-xs text-gray-800 dark:text-gray-200 outline-none"
-                        >
-                          {workingSheet?.headers.map((h) => (
-                            <option key={h} value={h}>
-                              {h}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-
-                      <div>
-                        <label className="text-[11px] font-medium text-gray-500 dark:text-gray-400">副表关联键 (目标表)</label>
-                        <select
-                          value={joinKeyB}
-                          onChange={(e) => setJoinKeyB(e.target.value)}
-                          className="mt-1 w-full rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 px-2 py-1 text-xs text-gray-800 dark:text-gray-200 outline-none"
-                        >
-                          {targetSheet?.headers.map((h) => (
-                            <option key={h} value={h}>
-                              {h}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-
-                      <div>
-                        <label className="text-[11px] font-medium text-gray-500 dark:text-gray-400">关联方式</label>
-                        <select
-                          value={joinType}
-                          onChange={(e) => setJoinType(e.target.value as 'left' | 'inner')}
-                          className="mt-1 w-full rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 px-2 py-1 text-xs text-gray-800 dark:text-gray-200 outline-none"
-                        >
-                          <option value="left">左外连接 (保留主表全部行)</option>
-                          <option value="inner">内连接 (仅保留主副表均匹配的行)</option>
-                        </select>
-                      </div>
-                    </div>
-                  ) : mergeMode === 'union' ? (
-                    <p className="text-xs text-gray-500 dark:text-gray-400">
-                      纵向拼接将两张表的行直接上下串联，相同名称的列将自动对齐合并。
-                    </p>
-                  ) : (
-                    <div className="space-y-2 border-t border-gray-200 dark:border-gray-700 pt-2.5" data-testid="compare-options">
-                      <p className="text-[11px] text-gray-500 dark:text-gray-400">
-                        当前表作为旧版本，所选表作为新版本。按下面的列匹配行，列出新增、删除和修改的行。
-                      </p>
-                      <fieldset>
-                        <legend className="text-[11px] font-medium text-gray-500 dark:text-gray-400">用来匹配行的列（两张表都有的列）</legend>
-                        {commonColumns.length === 0 ? (
-                          <p className="mt-1 text-[11px] text-red-600 dark:text-red-400">两张表没有同名的列，无法对比。</p>
-                        ) : (
-                          <div className="mt-1 max-h-28 space-y-1 overflow-y-auto rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 p-2">
-                            {commonColumns.map((h) => (
-                              <label key={h} className="flex items-center gap-2 text-xs text-gray-700 dark:text-gray-200 cursor-pointer">
-                                <input
-                                  type="checkbox"
-                                  className="accent-indigo-600"
-                                  checked={effectiveCompareKeys.includes(h)}
-                                  onChange={() =>
-                                    setCompareKeys(
-                                      effectiveCompareKeys.includes(h)
-                                        ? effectiveCompareKeys.filter((k) => k !== h)
-                                        : [...effectiveCompareKeys, h],
-                                    )
-                                  }
-                                />
-                                {h}
-                              </label>
-                            ))}
-                          </div>
-                        )}
-                      </fieldset>
-                      <label className="flex items-center gap-2 text-xs text-gray-700 dark:text-gray-200 cursor-pointer">
-                        <input type="checkbox" className="accent-indigo-600" checked={compareIgnoreWs} onChange={(e) => setCompareIgnoreWs(e.target.checked)} />
-                        忽略首尾空格
-                      </label>
-                      <label className="flex items-center gap-2 text-xs text-gray-700 dark:text-gray-200 cursor-pointer">
-                        <input type="checkbox" className="accent-indigo-600" checked={compareIgnoreCase} onChange={(e) => setCompareIgnoreCase(e.target.checked)} />
-                        忽略大小写
-                      </label>
-                      <p className="text-[11px] text-gray-500 dark:text-gray-400">数字按值比较（199 与 199.00 相同），其余文字逐字比较。</p>
-                    </div>
-                  )}
-
-                  <button
-                    onClick={mergeMode === 'compare' ? handleApplyCompare : handleApplyMerge}
-                    disabled={mergeMode === 'compare' && commonColumns.length === 0}
-                    className="w-full rounded-lg bg-indigo-600 py-1.5 text-xs font-medium text-white transition hover:bg-indigo-700 active:scale-95 disabled:opacity-50"
+                <div>
+                  <label className="block text-slate-600 dark:text-slate-300 mb-1">
+                    列交叉维度（可选，最多 200 唯一值）
+                  </label>
+                  <select
+                    value={pivotColDim}
+                    onChange={(e) => setPivotColDim(e.target.value)}
+                    className="w-full px-2 py-1.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#111827]"
                   >
-                    {mergeMode === 'join' ? '执行关联' : mergeMode === 'union' ? '执行拼接' : '生成对比结果'}
-                  </button>
-
-                  {mergeMode === 'compare' && compareSummary && (
-                    <div data-testid="compare-summary" className="rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 p-2.5 text-xs text-gray-700 dark:text-gray-200">
-                      <div className="grid grid-cols-2 gap-x-3 gap-y-1">
-                        <span>修改 <strong data-count="changed">{compareSummary.changed.length}</strong> 行</span>
-                        <span>新增 <strong data-count="added">{compareSummary.added.length}</strong> 行</span>
-                        <span>删除 <strong data-count="removed">{compareSummary.removed.length}</strong> 行</span>
-                        <span>未变 <strong data-count="unchanged">{compareSummary.unchanged}</strong> 行</span>
-                      </div>
-                      {compareSummary.duplicates.length > 0 && (
-                        <p className="mt-1.5 text-amber-600 dark:text-amber-400">
-                          {compareSummary.duplicates.length} 个匹配值在同一张表里重复出现，这些行没有参与匹配，已在结果中标为「重复键」。可以多选几列让每行唯一。
-                        </p>
-                      )}
-                      {compareSummary.emptyKey.length > 0 && (
-                        <p className="mt-1.5 text-amber-600 dark:text-amber-400">{compareSummary.emptyKey.length} 行的匹配列为空，没有参与对比。</p>
-                      )}
-                      {(compareSummary.onlyOldColumns.length > 0 || compareSummary.onlyNewColumns.length > 0) && (
-                        <p className="mt-1.5 text-gray-500 dark:text-gray-400">
-                          {compareSummary.onlyOldColumns.length > 0 && `只在当前表：${compareSummary.onlyOldColumns.join('、')}。`}
-                          {compareSummary.onlyNewColumns.length > 0 && `只在所选表：${compareSummary.onlyNewColumns.join('、')}。`}
-                          这些列不参与比较。
-                        </p>
-                      )}
-                    </div>
-                  )}
-                </div>
-              </div>
-            )}
-
-            {/* 7. Delete Columns Tab */}
-            {activeTab === 'columns' && (
-              <div className="space-y-3">
-                <p className="text-xs text-gray-500 dark:text-gray-400">勾选需要删除的字段列：</p>
-                <div className="max-h-64 space-y-1.5 overflow-y-auto rounded-lg border border-gray-200 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-800/50 p-2.5">
-                  {workingSheet?.headers.map((h) => (
-                    <label
-                      key={h}
-                      className="flex cursor-pointer items-center gap-2 rounded px-2 py-1 text-xs hover:bg-gray-100 dark:hover:bg-gray-800"
-                    >
-                      <input
-                        type="checkbox"
-                        checked={selectedColsToDelete.includes(h)}
-                        onChange={() => toggleDeleteCol(h)}
-                        className="rounded border-gray-300 text-blue-600"
-                      />
-                      <span className={selectedColsToDelete.includes(h) ? 'text-red-500 line-through' : 'text-gray-700 dark:text-gray-300'}>
+                    <option value="">（无列交叉）</option>
+                    {pivotSourceHeaders.map((h) => (
+                      <option key={h} value={h}>
                         {h}
-                      </span>
-                    </label>
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {/* Metrics (1..8) */}
+                <div className="space-y-2 pt-2 border-t border-slate-200 dark:border-slate-800">
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold text-slate-700 dark:text-slate-200">
+                      度量值（{pivotMetrics.length} / 8）
+                    </span>
+                    {pivotMetrics.length < 8 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPivotMetrics((prev) => [
+                            ...prev,
+                            {
+                              id: `m${Date.now()}`,
+                              valueField: pivotSourceHeaders[0] ?? '',
+                              aggType: 'sum',
+                              valueMode: 'raw',
+                            },
+                          ])
+                        }
+                        className="text-blue-600 dark:text-blue-400 hover:underline"
+                      >
+                        + 添加度量
+                      </button>
+                    )}
+                  </div>
+                  {pivotMetrics.map((m, idx) => (
+                    <div
+                      key={m.id}
+                      className="p-2 rounded border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#111827] space-y-1.5"
+                    >
+                      <div className="flex items-center gap-1">
+                        <select
+                          aria-label={`度量列 ${idx + 1}`}
+                          value={m.valueField}
+                          onChange={(e) =>
+                            setPivotMetrics((prev) =>
+                              prev.map((x, i) =>
+                                i === idx ? { ...x, valueField: e.target.value } : x,
+                              ),
+                            )
+                          }
+                          className="flex-1 min-w-0 px-1.5 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0b0f19]"
+                        >
+                          {pivotSourceHeaders.map((h) => (
+                            <option key={h} value={h}>
+                              {h}
+                            </option>
+                          ))}
+                        </select>
+                        {pivotMetrics.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setPivotMetrics((prev) => prev.filter((_, i) => i !== idx))
+                            }
+                            className="p-1 text-slate-400 hover:text-rose-500"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <select
+                          aria-label={`聚合方式 ${idx + 1}`}
+                          value={m.aggType}
+                          onChange={(e) =>
+                            setPivotMetrics((prev) =>
+                              prev.map((x, i) =>
+                                i === idx
+                                  ? { ...x, aggType: e.target.value as PivotMetric['aggType'] }
+                                  : x,
+                              ),
+                            )
+                          }
+                          className="px-1.5 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0b0f19]"
+                        >
+                          <option value="sum">求和 (SUM)</option>
+                          <option value="avg">平均值 (AVG)</option>
+                          <option value="count">计数 (COUNT)</option>
+                          <option value="distinct">去重计数</option>
+                          <option value="max">最大值 (MAX)</option>
+                          <option value="min">最小值 (MIN)</option>
+                        </select>
+                        <select
+                          aria-label={`值显示方式 ${idx + 1}`}
+                          value={m.valueMode}
+                          onChange={(e) =>
+                            setPivotMetrics((prev) =>
+                              prev.map((x, i) =>
+                                i === idx
+                                  ? {
+                                      ...x,
+                                      valueMode: e.target.value as PivotMetric['valueMode'],
+                                    }
+                                  : x,
+                              ),
+                            )
+                          }
+                          className="px-1.5 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0b0f19]"
+                        >
+                          <option value="raw">原始数值</option>
+                          <option value="percent_total">占总计百分比</option>
+                          <option value="percent_row">占行汇总百分比</option>
+                          <option value="percent_col">占列汇总百分比</option>
+                        </select>
+                      </div>
+                    </div>
                   ))}
                 </div>
 
-                {selectedColsToDelete.length > 0 && (
+                {/* Searchable slicer */}
+                <div className="space-y-1.5 pt-2 border-t border-slate-200 dark:border-slate-800">
+                  <div className="font-medium text-slate-600 dark:text-slate-300">
+                    前置切片器（可选）
+                  </div>
+                  <select
+                    value={slicerCol}
+                    onChange={(e) => {
+                      setSlicerCol(e.target.value);
+                      setSlicerSearch('');
+                    }}
+                    className="w-full px-2 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#111827]"
+                  >
+                    <option value="">（不添加切片器）</option>
+                    {pivotSourceHeaders.map((h) => (
+                      <option key={h} value={h}>
+                        按列「{h}」切片
+                      </option>
+                    ))}
+                  </select>
+                  {slicerCol && (
+                    <div className="space-y-1">
+                      <input
+                        type="text"
+                        value={slicerSearch}
+                        onChange={(e) => setSlicerSearch(e.target.value)}
+                        placeholder="搜索切片取值…"
+                        className="w-full px-2 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0b0f19]"
+                      />
+                      <div className="max-h-28 overflow-y-auto rounded border border-slate-200 dark:border-slate-800 p-1 space-y-0.5 bg-slate-50 dark:bg-[#0b0f19]">
+                        {slicerCandidates.map((val) => {
+                          const existing = pivotPreFilters.find((pf) => pf.col === slicerCol);
+                          const checked = existing?.selectedValues.includes(val) ?? false;
+                          return (
+                            <button
+                              key={val}
+                              type="button"
+                              onClick={() => {
+                                setPivotPreFilters((prev) => {
+                                  const cur = prev.find((p) => p.col === slicerCol);
+                                  const set = new Set(cur?.selectedValues ?? []);
+                                  if (set.has(val)) set.delete(val);
+                                  else set.add(val);
+                                  const rest = prev.filter((p) => p.col !== slicerCol);
+                                  return set.size > 0
+                                    ? [...rest, { col: slicerCol, selectedValues: Array.from(set) }]
+                                    : rest;
+                                });
+                              }}
+                              className="w-full flex items-center gap-1.5 px-1.5 py-0.5 rounded hover:bg-slate-200/70 dark:hover:bg-slate-800 text-left"
+                            >
+                              <span
+                                className={`w-3 h-3 rounded border flex items-center justify-center ${
+                                  checked
+                                    ? 'bg-blue-600 border-blue-600 text-white'
+                                    : 'border-slate-400'
+                                }`}
+                              >
+                                {checked && <Check className="w-2.5 h-2.5" />}
+                              </span>
+                              <span className="truncate">{val || '(空白)'}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* Totals & sort */}
+                <div className="space-y-1.5 pt-2 border-t border-slate-200 dark:border-slate-800">
+                  <select
+                    value={pivotSortKind}
+                    onChange={(e) => setPivotSortKind(e.target.value as PivotSortBy['kind'])}
+                    className="w-full px-2 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#111827]"
+                  >
+                    <option value="default">排序：默认顺序</option>
+                    <option value="row_asc">按行维度升序</option>
+                    <option value="row_desc">按行维度降序</option>
+                    <option value="metric_desc">按主度量降序</option>
+                    <option value="metric_asc">按主度量升序</option>
+                  </select>
+                  <div className="flex items-center gap-4">
+                    <label className="flex items-center gap-1.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={pivotShowRowTotals}
+                        onChange={(e) => setPivotShowRowTotals(e.target.checked)}
+                      />
+                      <span>显示行总计</span>
+                    </label>
+                    <label className="flex items-center gap-1.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={pivotShowColTotals}
+                        onChange={(e) => setPivotShowColTotals(e.target.checked)}
+                      />
+                      <span>显示列总计</span>
+                    </label>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void handleRunPivot()}
+                  className="w-full py-2 rounded-md bg-blue-600 hover:bg-blue-700 text-white font-medium"
+                >
+                  生成并预览透视表
+                </button>
+
+                {lastStepIsPivot && (
                   <>
-                    {workingSheet && selectedColsToDelete.length >= workingSheet.headers.length && (
-                      <p className="text-[11px] text-amber-600 dark:text-amber-400">请至少保留 1 列数据。</p>
-                    )}
+                    <div
+                      data-testid="double-click-hint"
+                      className="text-[11px] text-slate-500 dark:text-slate-400 text-center"
+                    >
+                      双击任意透视数值格或总计格可下钻查看源明细
+                    </div>
                     <button
                       type="button"
-                      onClick={handleDeleteColumns}
-                      disabled={Boolean(workingSheet && selectedColsToDelete.length >= workingSheet.headers.length)}
-                      className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-red-600 py-1.5 text-xs font-medium text-white transition hover:bg-red-700 active:scale-95 disabled:opacity-40 disabled:pointer-events-none cursor-pointer"
+                      disabled={busy}
+                      onClick={() =>
+                        void handleSaveAsNewSheet(`透视表_${activeSheet.name}`, true)
+                      }
+                      className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 rounded-md border border-blue-500 text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/40 font-medium"
                     >
-                      <Trash2 size={13} /> 删除所选 {selectedColsToDelete.length} 列
+                      <BarChart3 className="w-3.5 h-3.5" />
+                      以透视表绘制图表
                     </button>
                   </>
                 )}
               </div>
             )}
-          </div>
-          <StepsPanel
-            steps={steps}
-            carried={carried}
-            onUndo={handleUndoStep}
-            onSave={() => void handleSaveSteps()}
-            onLoad={() => void handleLoadSteps()}
-            onReplayCarried={() => {
-              if (carried) replaySteps(carried.steps, `「${carried.from}」的步骤`);
-              setCarried(null);
-            }}
-            onDismissCarried={() => setCarried(null)}
-          />
-        </div>
 
-        {/* Right Preview Data Grid */}
-        <div className="flex-1 overflow-hidden p-4">
-          <div className="flex h-full flex-col rounded-xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-800/80 shadow-sm overflow-hidden">
-            {workingSheet ? (
-              <DataTable
-                sheetData={workingSheet}
-                onCellDoubleClick={pivotStep ? handlePivotCellDoubleClick : undefined}
-                doubleClickHint={pivotStep ? '双击数值查看明细' : undefined}
-              />
-            ) : (
-              <div className="flex h-full items-center justify-center text-xs text-gray-400">
-                请先选择工作表
+            {/* TAB 6: COMPARE / JOIN / UNION */}
+            {toolTab === 'compare' && (
+              <div className="space-y-3">
+                <div className="grid grid-cols-3 gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-800">
+                  {(
+                    [
+                      { id: 'compare', label: '基准对比' },
+                      { id: 'join', label: '多表关联' },
+                      { id: 'union', label: '纵向合并' },
+                    ] as const
+                  ).map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      data-testid={m.id === 'compare' ? 'merge-mode-compare' : `merge-mode-${m.id}`}
+                      onClick={() => setCombineMode(m.id)}
+                      className={`py-1 rounded text-[11px] font-medium ${
+                        combineMode === m.id
+                          ? 'bg-white dark:bg-[#0e1524] text-blue-600 dark:text-blue-400 shadow-sm'
+                          : 'text-slate-600 dark:text-slate-400'
+                      }`}
+                    >
+                      {m.label}
+                    </button>
+                  ))}
+                </div>
+
+                {combineMode !== 'union' ? (
+                  <>
+                    <div>
+                      <label className="block text-slate-600 dark:text-slate-300 mb-1">
+                        {combineMode === 'compare' ? '对比表（目标表）' : '关联右表'}
+                      </label>
+                      <select
+                        value={targetSheetId}
+                        onChange={(e) => {
+                          const nextId = e.target.value;
+                          setTargetSheetId(nextId);
+                          const sh = allSheets.find((s) => s.sheet.sheetId === nextId)?.sheet;
+                          if (sh) setRightKeyCol(sh.headers[0] ?? '');
+                        }}
+                        className="w-full px-2 py-1.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#111827]"
+                      >
+                        {allSheets.map((item) => (
+                          <option key={item.sheet.sheetId} value={item.sheet.sheetId}>
+                            {item.fileName} / {item.sheet.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="block text-slate-600 dark:text-slate-300 mb-1">
+                          左表主键列
+                        </label>
+                        <select
+                          value={leftKeyCol}
+                          onChange={(e) => setLeftKeyCol(e.target.value)}
+                          className="w-full px-1.5 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#111827]"
+                        >
+                          {activeSheet.headers.map((h) => (
+                            <option key={h} value={h}>
+                              {h}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-slate-600 dark:text-slate-300 mb-1">
+                          右表主键列
+                        </label>
+                        <select
+                          value={rightKeyCol}
+                          onChange={(e) => setRightKeyCol(e.target.value)}
+                          className="w-full px-1.5 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#111827]"
+                        >
+                          {(targetSheetObj?.headers ?? []).map((h) => (
+                            <option key={h} value={h}>
+                              {h}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+
+                    {combineMode === 'compare' ? (
+                      <div className="space-y-1.5">
+                        <label className="flex items-center gap-2 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={compareIgnoreTrim}
+                            onChange={(e) => setCompareIgnoreTrim(e.target.checked)}
+                          />
+                          <span>忽略键与值的首尾空白</span>
+                        </label>
+                        <label className="flex items-center gap-2 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={compareIgnoreCase}
+                            onChange={(e) => setCompareIgnoreCase(e.target.checked)}
+                          />
+                          <span>忽略英文大小写</span>
+                        </label>
+                      </div>
+                    ) : (
+                      <div className="space-y-2">
+                        <div>
+                          <label className="block text-slate-600 dark:text-slate-300 mb-1">
+                            JOIN 类型
+                          </label>
+                          <select
+                            value={joinType}
+                            onChange={(e) =>
+                              setJoinType(e.target.value as 'inner' | 'left' | 'right' | 'full')
+                            }
+                            className="w-full px-2 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#111827]"
+                          >
+                            <option value="left">LEFT JOIN（保留左表全部行）</option>
+                            <option value="inner">INNER JOIN（仅保留双表命中）</option>
+                            <option value="right">RIGHT JOIN（保留右表全部行）</option>
+                            <option value="full">FULL OUTER JOIN（双表全保留）</option>
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block text-slate-600 dark:text-slate-300 mb-1">
+                            右表多行匹配模式
+                          </label>
+                          <select
+                            value={joinDupMode}
+                            onChange={(e) =>
+                              setJoinDupMode(e.target.value as 'first_match' | 'all_matches')
+                            }
+                            className="w-full px-2 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#111827]"
+                          >
+                            <option value="first_match">首条匹配（类 Excel VLOOKUP）</option>
+                            <option value="all_matches">全部展开（上限 500 万行保护）</option>
+                          </select>
+                        </div>
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <div className="space-y-2">
+                    <div className="font-medium text-slate-600 dark:text-slate-300">
+                      选择要纵向合并的工作表（已选 {unionSheetIds.length} 张）
+                    </div>
+                    <div className="max-h-44 overflow-y-auto space-y-1 p-2 rounded border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#111827]">
+                      {allSheets.map((item) => {
+                        const checked = unionSheetIds.includes(item.sheet.sheetId);
+                        return (
+                          <label
+                            key={item.sheet.sheetId}
+                            className="flex items-center gap-2 cursor-pointer"
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() =>
+                                setUnionSheetIds((prev) =>
+                                  prev.includes(item.sheet.sheetId)
+                                    ? prev.filter((id) => id !== item.sheet.sheetId)
+                                    : [...prev, item.sheet.sheetId],
+                                )
+                              }
+                            />
+                            <span className="truncate">
+                              {item.fileName} / {item.sheet.name}
+                            </span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                    <label className="flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={unionIncludeSource}
+                        onChange={(e) => setUnionIncludeSource(e.target.checked)}
+                      />
+                      <span>追加「数据来源表」标识列</span>
+                    </label>
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void handleRunCompareOrJoin()}
+                  className="w-full py-2 rounded-md bg-blue-600 hover:bg-blue-700 text-white font-medium"
+                >
+                  {combineMode === 'compare'
+                    ? '执行基准/对比分析'
+                    : combineMode === 'join'
+                      ? '执行多表关联'
+                      : '执行纵向合并'}
+                </button>
+
+                {tempResult && (
+                  <div className="p-2.5 rounded-lg border border-blue-200 dark:border-blue-800 bg-blue-50/70 dark:bg-blue-950/40 space-y-1.5 text-[11px]">
+                    <div className="font-semibold text-blue-800 dark:text-blue-200 flex items-center justify-between">
+                      <span>{tempResult.title}</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void closeTempSheet(tempResult.sheet.sheetId).catch(() => {});
+                          setTempResult(null);
+                        }}
+                        className="text-slate-500 hover:underline font-normal"
+                      >
+                        退出预览
+                      </button>
+                    </div>
+                    <div
+                      data-testid="compare-summary"
+                      className="tabular-nums text-slate-700 dark:text-slate-300 space-y-0.5"
+                    >
+                      <div>结果行数：{tempResult.summary.resultRows.toLocaleString('zh-CN')}</div>
+                      {tempResult.summary.modified !== undefined && (
+                        <div>
+                          修改 <strong data-count="changed">{tempResult.summary.modified}</strong> ·
+                          新增 <strong data-count="added">{tempResult.summary.added}</strong> ·
+                          删除 <strong data-count="removed">{tempResult.summary.removed}</strong> ·
+                          未变 <strong data-count="unchanged">{tempResult.summary.unchanged}</strong>
+                        </div>
+                      )}
+                      {(tempResult.summary.dupBaselineKeys ?? 0) +
+                        (tempResult.summary.dupTargetKeys ?? 0) >
+                        0 && (
+                        <div className="text-amber-700 dark:text-amber-300">
+                          重复键：基准 {tempResult.summary.dupBaselineKeys} / 对比{' '}
+                          {tempResult.summary.dupTargetKeys}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
               </div>
             )}
           </div>
+        </aside>
+
+        {/* Right live preview grid */}
+        <div className="flex-1 min-w-0 h-full relative">
+          {busy && (
+            <div className="absolute top-3 right-4 z-30 inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/95 dark:bg-[#111827]/95 border border-slate-300 dark:border-slate-700 shadow text-xs">
+              <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-600" />
+              <span>正在向量化计算…</span>
+            </div>
+          )}
+
+          <VirtualDataGrid
+            ref={gridRef}
+            sheet={previewSheet}
+            valueMode={valueMode}
+            useWorkingSteps={!tempResult && steps.length > 0}
+            onCellDoubleClick={
+              !tempResult && lastStepIsPivot
+                ? (row, colIdx) => void handlePivotDoubleClick(row, colIdx)
+                : undefined
+            }
+          />
         </div>
       </div>
 
-      <PivotDetailModal
-        detail={pivotDetail?.detail ?? null}
-        value={pivotDetail?.value ?? ''}
-        onClose={closePivotDetail}
-        onSaveAsSheet={handleSaveDetailSheet}
+      <ConfirmDialog
+        open={overwriteConfirmOpen}
+        testId="confirm-overwrite"
+        title="覆盖当前工作表？"
+        description={`将把当前 ${steps.length} 个加工步骤的计算结果写入「${activeSheet.name}」并清空该表的手工编辑记录（原磁盘源文件不会被修改）。确定覆盖吗？`}
+        confirmLabel="确认覆盖"
+        danger
+        onConfirm={() => void handleCommitOverwrite()}
+        onCancel={() => setOverwriteConfirmOpen(false)}
       />
 
-      {/* Pivot Export Customization Modal */}
-      <ExportModal
-        isOpen={isPivotExportModalOpen}
-        title={`导出透视表为 ${pivotExportFormat.toUpperCase()}`}
-        defaultFileName={`透视分析_${pivotRow || '数据'}`}
-        format={pivotExportFormat}
-        isExporting={isPivotExporting}
-        offerContentChoice={Boolean(workingSheet?.display)}
-        onClose={() => setIsPivotExportModalOpen(false)}
-        onConfirm={handleConfirmExportPivot}
+      <PivotDrillModal
+        open={drillModal.open}
+        label={drillModal.label}
+        resultSheet={drillModal.resultSheet}
+        onClose={() => setDrillModal({ open: false, label: '', resultSheet: null })}
       />
-
-      {/* Confirm Overwrite Modal */}
-      {isConfirmOverwriteOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4" data-testid="confirm-overwrite">
-          <div
-            onClick={() => setIsConfirmOverwriteOpen(false)}
-            className="fixed inset-0 bg-black/50 dark:bg-black/70 backdrop-blur-xs transition-opacity"
-          />
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="confirm-overwrite-title"
-            className="relative w-full max-w-sm rounded-2xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-[#111827] p-5 shadow-2xl transition-all"
-          >
-            <h3 id="confirm-overwrite-title" className="text-sm font-semibold text-gray-900 dark:text-gray-100 mb-2">
-              确认覆盖当前工作表？
-            </h3>
-            <p className="text-xs text-gray-500 dark:text-gray-400 mb-5 leading-relaxed">
-              将使用当前的清洗、筛选或计算结果直接覆盖「{originalSheet?.name}」，此操作不可撤销。如需保留原数据，建议选择「另存为新工作表」。
-            </p>
-            <div className="flex items-center justify-end gap-2.5">
-              <button
-                type="button"
-                onClick={() => setIsConfirmOverwriteOpen(false)}
-                className="rounded-xl border border-gray-200 dark:border-gray-700 px-3.5 py-1.5 text-xs font-medium text-gray-600 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-800 transition active:scale-95"
-              >
-                取消
-              </button>
-              <button
-                type="button"
-                onClick={confirmSaveOverwrite}
-                className="rounded-xl bg-blue-600 px-4 py-1.5 text-xs font-semibold text-white shadow-md shadow-blue-500/20 hover:bg-blue-700 active:scale-95 transition"
-              >
-                确认覆盖
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 };

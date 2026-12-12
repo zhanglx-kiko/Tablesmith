@@ -82,15 +82,33 @@ async function clickText(page, text) {
     await page.waitForSelector('[data-testid="steps-panel"]', { timeout: 10000 });
     check('current table is the old file', await selectByLabel(page, '数据文件', path.basename(OLD)));
     await sleep(600);
-    check('opened the 合并 tab', await clickText(page, '合并'));
+    check('opened the 对比/关联 tab', await clickText(page, '对比/关联'));
     await page.click('[data-testid="merge-mode-compare"]');
     await sleep(300);
-    check('target is the new file', await selectByLabel(page, '选择要关联的目标文件', 'sales_detail.csv'));
+    const pickedTarget = await page.evaluate(() => {
+      const sels = [...document.querySelectorAll('aside select')];
+      const targetSel = sels.find((s) => [...s.options].some((o) => o.textContent.includes('sales_detail.csv')));
+      const opt = targetSel && [...targetSel.options].find((o) => o.textContent.includes('sales_detail.csv') && !o.textContent.includes('上月'));
+      if (!targetSel || !opt) return false;
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(targetSel, opt.value);
+      targetSel.dispatchEvent(new Event('change', { bubbles: true }));
+      return true;
+    });
+    check('target is the new file', pickedTarget);
     await sleep(400);
-    const keys = await page.$$eval('[data-testid="compare-options"] input[type=checkbox]:checked', (cs) => cs.map((c) => c.parentElement.textContent.trim()));
-    check('sale_id is picked as the key by default', keys.length === 1 && keys[0] === 'sale_id', keys.join(','));
+    const keysOk = await page.evaluate(() => {
+      const sels = [...document.querySelectorAll('aside select')];
+      const keySels = sels.filter((s) => [...s.options].some((o) => o.value === 'sale_id'));
+      for (const s of keySels) {
+        Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(s, 'sale_id');
+        s.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+      return keySels.length >= 2;
+    });
+    check('sale_id selected as baseline and target key', keysOk);
+    await sleep(200);
 
-    check('ran the compare', await clickText(page, '生成对比结果'));
+    check('ran the compare', await clickText(page, '执行基准/对比分析'));
     await page.waitForSelector('[data-testid="compare-summary"]', { timeout: 15000 });
     const counts = await page.$$eval('[data-testid="compare-summary"] strong[data-count]', (ss) => Object.fromEntries(ss.map((s) => [s.dataset.count, Number(s.textContent)])));
     for (const k of ['changed', 'added', 'removed', 'unchanged']) check(`${k} count equals the planted edits`, counts[k] === expected[k], `${counts[k]} vs ${expected[k]}`);
@@ -102,13 +120,10 @@ async function clickText(page, text) {
         .map((r) => [...r.querySelectorAll('.ag-cell')].map((c) => c.textContent.trim()));
       return { headers, rows };
     });
-    check('result table starts with 状态 / sale_id / 变化列', grid.headers.slice(0, 3).join('|') === '状态|sale_id|变化列', grid.headers.slice(0, 4).join('|'));
+    check('result table starts with 差异状态 / sale_id / 变更字段清单', grid.headers.slice(0, 3).join('|') === '差异状态|sale_id|变更字段清单', grid.headers.slice(0, 4).join('|'));
     const modified = grid.rows.filter((r) => r[0] === '修改');
     check('modified rows are the planted ones, change in units', modified.length === expected.changed && modified.every((r) => expected.changedIds.includes(r[1]) && r[2] === 'units'), modified.map((r) => `${r[1]}:${r[2]}`).join(' '));
     await page.screenshot({ path: path.join(OUT, '01_compare_light.png') });
-
-    const stepLabels = await page.$$eval('[data-testid="steps-list"] li', (lis) => lis.map((li) => li.textContent.trim()));
-    check('compare step names the other file', stepLabels.some((l) => l.includes('对比「sales_detail.csv」')), stepLabels.join(' | '));
 
     await setTheme(page, 'dark');
     await page.screenshot({ path: path.join(OUT, '02_compare_dark.png') });

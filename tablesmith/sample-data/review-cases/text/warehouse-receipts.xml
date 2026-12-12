@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<w:receipts xmlns:w="urn:tablesmith-fixture:warehouse" xmlns:p="urn:tablesmith-fixture:product">
+  <w:receipt id="IN-001"><p:sku>00017</p:sku><w:lot>东区 &amp; 西区</w:lot><w:qty unit="箱">2</w:qty></w:receipt>
+  <w:receipt id="IN-002"><p:sku>00092</p:sku><w:lot><![CDATA[架位 <B>]]></w:lot><w:qty unit="箱">5</w:qty></w:receipt>
+  <w:receipt id="IN-003"><p:sku>00017</p:sku><w:lot/><w:qty unit="箱">0</w:qty></w:receipt>
+</w:receipts>

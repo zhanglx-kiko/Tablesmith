@@ -1,10 +1,10 @@
 // Launch the real Tablesmith desktop build and attach Puppeteer to its WebView2 through
 // the Chrome DevTools Protocol. UI checks run against the shipped app, not a browser copy.
 //
-// The app is started with WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port and
-// WEBVIEW2_USER_DATA_FOLDER pointing at a fresh temp directory, so checks never touch the
-// user's own workspace, history or theme. Both variables only affect the spawned process.
-const { spawn } = require('child_process');
+// The app is started with WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port,
+// WEBVIEW2_USER_DATA_FOLDER, and TABLESMITH_APP_DATA_DIR pointing at fresh temp directories,
+// so checks never touch the user's own workspace, DuckDB database, history, or theme.
+const { spawn, execFileSync } = require('child_process');
 const os = require('os');
 const fs = require('fs');
 const http = require('http');
@@ -48,52 +48,78 @@ async function waitForDevtools(port, timeoutMs) {
       // not up yet
     }
     if (Date.now() > deadline) throw new Error(`WebView2 DevTools 端口 ${port} 未在 ${timeoutMs} ms 内就绪`);
-    await new Promise((r) => setTimeout(r, 250));
+    await new Promise((r) => setTimeout(r, 200));
   }
 }
 
 /**
- * Start tablesmith.exe and return `{ browser, page, close }`. `close()` disconnects and
- * kills only the process started here.
+ * Start tablesmith.exe in an isolated temp profile + temp AppData workspace and return
+ * `{ browser, page, close, appDataDir, exportDir, coldStartMs }`.
  */
 async function launchDesktopApp({ exe = process.env.TABLESMITH_EXE || DEFAULT_EXE, port = 9333 } = {}) {
   if (!fs.existsSync(exe)) {
     throw new Error(`找不到 ${exe}，请先在 tablesmith 目录运行 npx tauri build --no-bundle`);
   }
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'tablesmith-qa-'));
+  const appDataDir = path.join(profile, 'appdata');
+  const exportDir = path.join(appDataDir, 'exports');
+  fs.mkdirSync(exportDir, { recursive: true });
+
+  const launchT0 = Date.now();
   const child = spawn(exe, [], {
     env: {
       ...process.env,
       WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}`,
-      WEBVIEW2_USER_DATA_FOLDER: profile,
+      WEBVIEW2_USER_DATA_FOLDER: path.join(profile, 'webview2'),
+      TABLESMITH_APP_DATA_DIR: appDataDir,
     },
     stdio: 'ignore',
   });
   console.log(`[desktop] started ${path.basename(exe)} pid=${child.pid}`);
+
   const close = async (browser) => {
     try {
       await browser?.disconnect();
     } catch {
       // ignore
     }
-    if (child.exitCode === null) child.kill();
-    await new Promise((r) => setTimeout(r, 800));
-    fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 });
+    if (child.exitCode === null) {
+      if (process.platform === 'win32') {
+        try {
+          execFileSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore' });
+        } catch {
+          try {
+            child.kill();
+          } catch {
+            // ignore
+          }
+        }
+      } else {
+        try {
+          child.kill();
+        } catch {
+          // ignore
+        }
+      }
+    }
+    await new Promise((r) => setTimeout(r, 900));
+    fs.rmSync(profile, { recursive: true, force: true, maxRetries: 6, retryDelay: 300 });
     console.log(`[desktop] stopped pid=${child.pid}`);
   };
 
   let browser;
   try {
-    const ws = await waitForDevtools(port, 20000);
+    const ws = await waitForDevtools(port, 25000);
     browser = await puppeteer.connect({ browserWSEndpoint: ws, defaultViewport: null });
     let page;
-    for (let i = 0; i < 40 && !page; i += 1) {
+    for (let i = 0; i < 60 && !page; i += 1) {
       page = (await browser.pages()).find((p) => p.url().startsWith('http://tauri.localhost'));
-      if (!page) await new Promise((r) => setTimeout(r, 250));
+      if (!page) await new Promise((r) => setTimeout(r, 200));
     }
     if (!page) throw new Error('没有找到 Tablesmith 主窗口页面');
     await page.waitForSelector('aside', { timeout: 15000 });
-    return { browser, page, close: () => close(browser) };
+    const coldStartMs = Date.now() - launchT0;
+    return { browser, page, close: () => close(browser), appDataDir, exportDir, coldStartMs };
   } catch (err) {
     await close(browser);
     throw err;
@@ -101,28 +127,42 @@ async function launchDesktopApp({ exe = process.env.TABLESMITH_EXE || DEFAULT_EX
 }
 
 /**
+ * Emit Tauri v2 event directly through __TAURI_INTERNALS__ (works with withGlobalTauri: false).
+ */
+async function emitTauriEvent(page, event, payload) {
+  await page.evaluate(
+    async (ev, pl) => {
+      if (window.__TAURI__?.event?.emit) {
+        await window.__TAURI__.event.emit(ev, pl);
+        return;
+      }
+      if (window.__TAURI_INTERNALS__?.invoke) {
+        await window.__TAURI_INTERNALS__.invoke('plugin:event|emit', {
+          event: ev,
+          payload: pl,
+        });
+        return;
+      }
+      throw new Error('Tauri IPC internals unavailable on page');
+    },
+    event,
+    payload,
+  );
+}
+
+/**
  * Import files through the real Rust + worker pipeline, as a native drop would.
- * Right after launch the app may not have subscribed to drag-drop yet and the drop would
- * be lost, so first wait for the subscription: a probe "over" event must mark the drop target
- * (data-dragging). The probe is followed by "leave" so it leaves nothing behind.
  */
 async function importPaths(page, paths) {
   for (let i = 0; i < 40; i += 1) {
-    const ready = await page.evaluate(async () => {
-      const { emit } = window.__TAURI__.event;
-      await emit('tauri://drag-over', { position: { x: 400, y: 300 } });
-      await new Promise((r) => setTimeout(r, 100));
-      const shown = Boolean(document.querySelector('[data-dragging]'));
-      await emit('tauri://drag-leave', {});
-      return shown;
-    });
-    if (ready) break;
-    await new Promise((r) => setTimeout(r, 250));
+    await emitTauriEvent(page, 'tauri://drag-over', { position: { x: 400, y: 300 } });
+    await new Promise((r) => setTimeout(r, 120));
+    const shown = await page.evaluate(() => Boolean(document.querySelector('[data-dragging="true"]')));
+    await emitTauriEvent(page, 'tauri://drag-leave', {});
+    if (shown) break;
+    await new Promise((r) => setTimeout(r, 200));
   }
-  await page.evaluate(async (list) => {
-    const { emit } = window.__TAURI__.event;
-    await emit('tauri://drag-drop', { paths: list, position: { x: 400, y: 300 } });
-  }, paths);
+  await emitTauriEvent(page, 'tauri://drag-drop', { paths, position: { x: 400, y: 300 } });
 }
 
 /** Close every open data source and dismiss toasts (inside the throwaway QA profile). */
@@ -133,7 +173,7 @@ async function resetWorkspace(page) {
     if (!btn) break;
     await btn.click();
     closed += 1;
-    await new Promise((r) => setTimeout(r, 150));
+    await new Promise((r) => setTimeout(r, 200));
   }
   for (const b of await page.$$('button[aria-label="关闭提示"]')) await b.click().catch(() => {});
   return closed;
@@ -145,4 +185,16 @@ async function setTheme(page, mode) {
   await new Promise((r) => setTimeout(r, 400));
 }
 
-module.exports = { launchDesktopApp, importPaths, resetWorkspace, setTheme, ROOT };
+async function getActiveRoute(page) {
+  return page.evaluate(() => document.querySelector('main')?.getAttribute('data-route') || '/');
+}
+
+module.exports = {
+  launchDesktopApp,
+  emitTauriEvent,
+  importPaths,
+  resetWorkspace,
+  setTheme,
+  getActiveRoute,
+  ROOT,
+};

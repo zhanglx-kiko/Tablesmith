@@ -37,7 +37,7 @@ async function grid(page) {
       await new Promise((r) => setTimeout(r, 120));
       for (const h of document.querySelectorAll('.ag-header-cell')) {
         const id = h.getAttribute('col-id');
-        if (id) headers.set(id, h.querySelector('.ag-header-cell-text')?.textContent ?? '');
+        if (id && /^c\d+$/.test(id)) headers.set(id, h.querySelector('.ag-header-cell-text')?.textContent ?? '');
       }
       for (const c of document.querySelectorAll('.ag-center-cols-container .ag-row[row-index="0"] .ag-cell')) {
         first.set(c.getAttribute('col-id'), c.textContent ?? '');
@@ -47,7 +47,7 @@ async function grid(page) {
     if (vp) vp.scrollLeft = 0;
     const byCol = (m) => [...m.entries()].sort((a, b) => Number(a[0].slice(1)) - Number(b[0].slice(1))).map(([, v]) => v);
     const footer = [...document.querySelectorAll('span')].find((s) => s.textContent.trim().startsWith('共') && s.querySelector('strong'));
-    return { headers: byCol(headers), firstRow: byCol(first), rows: Number(footer?.querySelector('strong')?.textContent ?? NaN) };
+    return { headers: byCol(headers), firstRow: byCol(first), rows: Number((footer?.querySelector('strong')?.textContent ?? '').replace(/,/g, '')) };
   });
 }
 

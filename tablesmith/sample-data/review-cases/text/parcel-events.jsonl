@@ -1,0 +1,4 @@
+{"event_id":"EV-001","stage":"packed","parcel":{"tracking":"0000000000000000101","route":{"origin":"成都","dest":"重庆"}},"declared_amount":19.50,"delivered":false}
+{"event_id":"EV-002","stage":"转运","parcel":{"tracking":"0000000000000000102","route":{"origin":"杭州","dest":"上海"}},"declared_amount":0.00,"delivered":false}
+{"event_id":"EV-003","stage":"delivered","parcel":{"tracking":"0000000000000000103","route":{"origin":"西安","dest":"苏州"}},"declared_amount":105.05,"delivered":true,"pod":"已签收"}
+{"event_id":"EV-004","stage":"退回","parcel":{"tracking":"0000000000000000104","route":{"origin":"郑州","dest":"武汉"}},"declared_amount":null,"delivered":false,"pod":null}

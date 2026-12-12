@@ -1,0 +1,292 @@
+{
+  "description": "合成输入。dataRows 不含首行表头，formulaCells 保存文件坐标、Excel 公式和核验后的缓存值。金额为人民币元。",
+  "referenceEngine": "Microsoft Excel 16.0",
+  "files": [
+    {
+      "file": "basic-receipts.xlsx",
+      "sheets": [
+        {
+          "name": "收货",
+          "dataRows": 5,
+          "columns": 7
+        }
+      ],
+      "checks": {
+        "quantitySum": 22,
+        "firstReceiptId": "000001",
+        "leapDay": "2024-02-29",
+        "falseAndBlankCells": [
+          "F3",
+          "G3"
+        ]
+      },
+      "formulaCells": [],
+      "sha256": "40959fd69b632bb8ce1b5ddd57b36e6b61d9617bf86f881bd1dfa48969f77244"
+    },
+    {
+      "file": "monthly-reconciliation.xlsx",
+      "sheets": [
+        {
+          "name": "月度对账",
+          "dataRows": 2,
+          "columns": 6
+        },
+        {
+          "name": "订单 明细",
+          "dataRows": 8,
+          "columns": 9
+        },
+        {
+          "name": "退货明细",
+          "dataRows": 3,
+          "columns": 6
+        },
+        {
+          "name": "SKU 价目",
+          "dataRows": 4,
+          "columns": 3
+        }
+      ],
+      "checks": {
+        "grossSales": 478.85,
+        "refunds": 143.75,
+        "netSales": 335.1,
+        "statementTotal": 335.85,
+        "difference": -0.75,
+        "formulaCount": 38,
+        "recalculationTest": "SKU 价目!C2 19.50 -> 20.50 改动使月度对账 D2/D3 从 187.85/147.25 变为 191.85/148.75，恢复后回到基线"
+      },
+      "formulaCells": [
+        {
+          "sheet": "月度对账",
+          "cell": "B2",
+          "formula": "=SUMIFS('订单 明细'!$H$2:$H$9,'订单 明细'!$I$2:$I$9,A2)",
+          "cachedValue": 207.35
+        },
+        {
+          "sheet": "月度对账",
+          "cell": "C2",
+          "formula": "=SUMIFS(退货明细!$E$2:$E$4,退货明细!$F$2:$F$4,A2)",
+          "cachedValue": 19.5
+        },
+        {
+          "sheet": "月度对账",
+          "cell": "D2",
+          "formula": "=B2-C2",
+          "cachedValue": 187.85
+        },
+        {
+          "sheet": "月度对账",
+          "cell": "F2",
+          "formula": "=ROUND(D2-E2,2)",
+          "cachedValue": 0.0
+        },
+        {
+          "sheet": "月度对账",
+          "cell": "B3",
+          "formula": "=SUMIFS('订单 明细'!$H$2:$H$9,'订单 明细'!$I$2:$I$9,A3)",
+          "cachedValue": 271.5
+        },
+        {
+          "sheet": "月度对账",
+          "cell": "C3",
+          "formula": "=SUMIFS(退货明细!$E$2:$E$4,退货明细!$F$2:$F$4,A3)",
+          "cachedValue": 124.25
+        },
+        {
+          "sheet": "月度对账",
+          "cell": "D3",
+          "formula": "=B3-C3",
+          "cachedValue": 147.25
+        },
+        {
+          "sheet": "月度对账",
+          "cell": "F3",
+          "formula": "=ROUND(D3-E3,2)",
+          "cachedValue": -0.75
+        },
+        {
+          "sheet": "订单 明细",
+          "cell": "G2",
+          "formula": "=VLOOKUP(D2,'SKU 价目'!$A$2:$C$5,3,FALSE)",
+          "cachedValue": 19.5
+        },
+        {
+          "sheet": "订单 明细",
+          "cell": "H2",
+          "formula": "=ROUND(E2*G2*(1-F2),2)",
+          "cachedValue": 58.5
+        },
+        {
+          "sheet": "订单 明细",
+          "cell": "I2",
+          "formula": "=TEXT(C2,\"yyyy-mm\")",
+          "cachedValue": "2026-01"
+        },
+        {
+          "sheet": "订单 明细",
+          "cell": "G3",
+          "formula": "=VLOOKUP(D3,'SKU 价目'!$A$2:$C$5,3,FALSE)",
+          "cachedValue": 8.25
+        },
+        {
+          "sheet": "订单 明细",
+          "cell": "H3",
+          "formula": "=ROUND(E3*G3*(1-F3),2)",
+          "cachedValue": 14.85
+        },
+        {
+          "sheet": "订单 明细",
+          "cell": "I3",
+          "formula": "=TEXT(C3,\"yyyy-mm\")",
+          "cachedValue": "2026-01"
+        },
+        {
+          "sheet": "订单 明细",
+          "cell": "G4",
+          "formula": "=VLOOKUP(D4,'SKU 价目'!$A$2:$C$5,3,FALSE)",
+          "cachedValue": 100.0
+        },
+        {
+          "sheet": "订单 明细",
+          "cell": "H4",
+          "formula": "=ROUND(E4*G4*(1-F4),2)",
+          "cachedValue": 95.0
+        },
+        {
+          "sheet": "订单 明细",
+          "cell": "I4",
+          "formula": "=TEXT(C4,\"yyyy-mm\")",
+          "cachedValue": "2026-01"
+        },
+        {
+          "sheet": "订单 明细",
+          "cell": "G5",
+          "formula": "=VLOOKUP(D5,'SKU 价目'!$A$2:$C$5,3,FALSE)",
+          "cachedValue": 19.5
+        },
+        {
+          "sheet": "订单 明细",
+          "cell": "H5",
+          "formula": "=ROUND(E5*G5*(1-F5),2)",
+          "cachedValue": 39.0
+        },
+        {
+          "sheet": "订单 明细",
+          "cell": "I5",
+          "formula": "=TEXT(C5,\"yyyy-mm\")",
+          "cachedValue": "2026-01"
+        },
+        {
+          "sheet": "订单 明细",
+          "cell": "G6",
+          "formula": "=VLOOKUP(D6,'SKU 价目'!$A$2:$C$5,3,FALSE)",
+          "cachedValue": 8.25
+        },
+        {
+          "sheet": "订单 明细",
+          "cell": "H6",
+          "formula": "=ROUND(E6*G6*(1-F6),2)",
+          "cachedValue": 33.0
+        },
+        {
+          "sheet": "订单 明细",
+          "cell": "I6",
+          "formula": "=TEXT(C6,\"yyyy-mm\")",
+          "cachedValue": "2026-02"
+        },
+        {
+          "sheet": "订单 明细",
+          "cell": "G7",
+          "formula": "=VLOOKUP(D7,'SKU 价目'!$A$2:$C$5,3,FALSE)",
+          "cachedValue": 100.0
+        },
+        {
+          "sheet": "订单 明细",
+          "cell": "H7",
+          "formula": "=ROUND(E7*G7*(1-F7),2)",
+          "cachedValue": 180.0
+        },
+        {
+          "sheet": "订单 明细",
+          "cell": "I7",
+          "formula": "=TEXT(C7,\"yyyy-mm\")",
+          "cachedValue": "2026-02"
+        },
+        {
+          "sheet": "订单 明细",
+          "cell": "G8",
+          "formula": "=VLOOKUP(D8,'SKU 价目'!$A$2:$C$5,3,FALSE)",
+          "cachedValue": 19.5
+        },
+        {
+          "sheet": "订单 明细",
+          "cell": "H8",
+          "formula": "=ROUND(E8*G8*(1-F8),2)",
+          "cachedValue": 58.5
+        },
+        {
+          "sheet": "订单 明细",
+          "cell": "I8",
+          "formula": "=TEXT(C8,\"yyyy-mm\")",
+          "cachedValue": "2026-02"
+        },
+        {
+          "sheet": "订单 明细",
+          "cell": "G9",
+          "formula": "=VLOOKUP(D9,'SKU 价目'!$A$2:$C$5,3,FALSE)",
+          "cachedValue": 0.0
+        },
+        {
+          "sheet": "订单 明细",
+          "cell": "H9",
+          "formula": "=ROUND(E9*G9*(1-F9),2)",
+          "cachedValue": 0.0
+        },
+        {
+          "sheet": "订单 明细",
+          "cell": "I9",
+          "formula": "=TEXT(C9,\"yyyy-mm\")",
+          "cachedValue": "2026-02"
+        },
+        {
+          "sheet": "退货明细",
+          "cell": "E2",
+          "formula": "=ROUND(C2*SUMIFS('订单 明细'!$H$2:$H$9,'订单 明细'!$A$2:$A$9,B2)/SUMIFS('订单 明细'!$E$2:$E$9,'订单 明细'!$A$2:$A$9,B2),2)",
+          "cachedValue": 19.5
+        },
+        {
+          "sheet": "退货明细",
+          "cell": "F2",
+          "formula": "=TEXT(D2,\"yyyy-mm\")",
+          "cachedValue": "2026-01"
+        },
+        {
+          "sheet": "退货明细",
+          "cell": "E3",
+          "formula": "=ROUND(C3*SUMIFS('订单 明细'!$H$2:$H$9,'订单 明细'!$A$2:$A$9,B3)/SUMIFS('订单 明细'!$E$2:$E$9,'订单 明细'!$A$2:$A$9,B3),2)",
+          "cachedValue": 95.0
+        },
+        {
+          "sheet": "退货明细",
+          "cell": "F3",
+          "formula": "=TEXT(D3,\"yyyy-mm\")",
+          "cachedValue": "2026-02"
+        },
+        {
+          "sheet": "退货明细",
+          "cell": "E4",
+          "formula": "=ROUND(C4*SUMIFS('订单 明细'!$H$2:$H$9,'订单 明细'!$A$2:$A$9,B4)/SUMIFS('订单 明细'!$E$2:$E$9,'订单 明细'!$A$2:$A$9,B4),2)",
+          "cachedValue": 29.25
+        },
+        {
+          "sheet": "退货明细",
+          "cell": "F4",
+          "formula": "=TEXT(D4,\"yyyy-mm\")",
+          "cachedValue": "2026-02"
+        }
+      ],
+      "sha256": "cc0a08c24acb285c5c458dfe39e0fe981f86e6febbbb92378ae02072fd667596"
+    }
+  ]
+}

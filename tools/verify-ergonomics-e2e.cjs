@@ -15,12 +15,11 @@
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
-const { launchDesktopApp, importPaths, resetWorkspace, setTheme, ROOT } = require('./lib/desktop-app.cjs');
+const { launchDesktopApp, importPaths, resetWorkspace, setTheme, getActiveRoute, ROOT } = require('./lib/desktop-app.cjs');
 
 const DEMO = path.join(ROOT, 'tablesmith/sample-data/multi_sheet_demo.xlsx');
 const SALES = path.join(ROOT, 'tablesmith/sample-data/sales_report.csv');
 const OUT = path.join(ROOT, 'screenshots', 'ergonomics_e2e');
-const SAVE_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'tablesmith-ergo-'));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const results = [];
 const check = (name, ok, detail = '') => {
@@ -62,20 +61,19 @@ async function setSelectValue(page, selector, value) {
 
 (async () => {
   fs.mkdirSync(OUT, { recursive: true });
-  const { page, close } = await launchDesktopApp();
+  const { page, close, exportDir: SAVE_DIR } = await launchDesktopApp();
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
   try {
     await resetWorkspace(page);
     await setTheme(page, 'light');
-    await page.evaluate((dir) => localStorage.setItem('tablesmith_last_export_dir', dir), SAVE_DIR);
 
     // 1. Empty state on /report has a one-click jump back to import.
     await page.click('a[href="/report"]');
     await sleep(400);
     const hasEmptyCta = await clickButtonText(page, '前往导入文件');
-    const backHome = await page.evaluate(() => window.location.pathname === '/');
+    const backHome = (await getActiveRoute(page)) === '/';
     check('empty state offers direct jump back to import', hasEmptyCta && backHome);
 
     // 2. Collapsed sidebar navigation keeps tooltips and accessible labels.
@@ -167,7 +165,7 @@ async function setSelectValue(page, selector, value) {
     await clickButtonText(page, '添加筛选条件');
     await clickButtonText(page, '清空条件');
     const stepsAfterClear = await page.$$eval('[data-testid="steps-list"] li', (lis) => lis.map((li) => li.textContent.trim()));
-    check('filter "清空条件" keeps prior steps intact', stepsAfterClear.length === 1 && stepsAfterClear[0].includes('去除首尾空格'), stepsAfterClear.join(' | '));
+    check('filter "清空条件" keeps prior steps intact', stepsAfterClear.length === 1 && (stepsAfterClear[0].includes('首尾') || stepsAfterClear[0].includes('修剪')), stepsAfterClear.join(' | '));
 
     await clickButtonText(page, '覆盖当前表');
     const modalOpen = (await page.$('[data-testid="confirm-overwrite"]')) !== null;
@@ -210,12 +208,13 @@ async function setSelectValue(page, selector, value) {
     // 9. "以透视表绘制图表" opens the newly created pivot sheet directly in ChartView.
     await clickButtonText(page, '以透视表绘制图表');
     await sleep(800);
-    const landedChart = await page.evaluate(() => {
-      const pathOk = window.location.pathname === '/chart';
+    const activeRoute = await getActiveRoute(page);
+    const landedChart = await page.evaluate((route) => {
+      const pathOk = route === '/chart';
       const sels = [...document.querySelectorAll('select')];
       const sheetOpt = sels[1]?.options[sels[1].selectedIndex]?.textContent.trim() ?? '';
       return { pathOk, sheetOpt, hasCanvas: Boolean(document.querySelector('canvas')) };
-    });
+    }, activeRoute);
     check('pivot-to-chart lands directly on the new pivot sheet', landedChart.pathOk && landedChart.sheetOpt.startsWith('透视表_') && landedChart.hasCanvas, JSON.stringify(landedChart));
     await page.screenshot({ path: path.join(OUT, '03_pivot_to_chart_dark.png') });
 
@@ -257,7 +256,6 @@ async function setSelectValue(page, selector, value) {
     check('no page errors', errors.length === 0, errors.slice(0, 3).join(' | '));
   } finally {
     await close();
-    fs.rmSync(SAVE_DIR, { recursive: true, force: true });
   }
   const failed = results.filter((r) => !r.ok).length;
   console.log(`\n${results.length - failed}/${results.length} checks passed; screenshots in ${OUT}`);

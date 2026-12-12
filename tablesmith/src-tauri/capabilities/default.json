@@ -1,27 +1,18 @@
 {
-  "$schema": "https://raw.githubusercontent.com/tauri-apps/tauri/dev/crates/tauri-utils/schema/capability.json",
+  "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Default capabilities for Tablesmith",
+  "description": "Least-privilege capability baseline for Tablesmith V1.0.0",
   "windows": ["main"],
   "permissions": [
     "core:default",
-    "dialog:default",
-    "shell:default",
+    "dialog:allow-open",
+    "dialog:allow-save",
     {
-      "identifier": "fs:default",
+      "identifier": "fs:scope",
       "allow": [
-        {
-          "path": "$HOME/**"
-        },
-        {
-          "path": "$DESKTOP/**"
-        },
-        {
-          "path": "$DOCUMENT/**"
-        },
-        {
-          "path": "$DOWNLOAD/**"
-        }
+        { "path": "$APPDATA/**" },
+        { "path": "$DOWNLOAD/**" },
+        { "path": "$DOCUMENT/**" }
       ]
     }
   ]

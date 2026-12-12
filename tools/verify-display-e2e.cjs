@@ -127,41 +127,49 @@ async function setMode(page, label) {
     const semantics = await page.$eval('[data-testid="value-semantics"]', (e) => e.textContent.trim()).catch(() => '');
     check('footer states what filters and sorting use', semantics.includes('原始值'), semantics);
 
-    // Numeric filter on the margin row's column uses raw numbers: Gross margin is 61.4%
+    // Numeric filter via V1.0.0 backend ColumnFilterPopover: Gross margin is 61.4%
     // on screen; "大于 0.61" must keep it, "大于 61" must not.
-    await page.click('.ag-header-cell[col-id="c1"] .ag-header-cell-filter-button');
-    await sleep(400);
-    const filterInput = await page.$('.ag-filter input.ag-input-field-input');
-    await filterInput.click({ clickCount: 3 });
-    await page.select('.ag-filter select', 'greaterThan').catch(() => {});
-    const pickGreater = await page.evaluate(() => {
-      const picker = document.querySelector('.ag-filter .ag-picker-field-wrapper');
-      picker?.click();
-      return true;
-    });
-    await sleep(200);
-    await page.evaluate(() => {
-      const opt = [...document.querySelectorAll('.ag-list-item, .ag-select-list-item')].find((o) => o.textContent.trim() === '大于');
-      opt?.click();
-    });
-    await sleep(200);
-    await filterInput.type('0.61');
-    await sleep(700);
+    const applyColConditionFilter = async (colId, opVal, inputVal) => {
+      await page.click(`.ag-header-cell[col-id="${colId}"] button[aria-label^="筛选列 "]`);
+      await page.waitForSelector('[data-testid="column-filter-popover"]', { timeout: 5000 });
+      await page.evaluate(() => {
+        const btn = [...document.querySelectorAll('[data-testid="column-filter-popover"] button')].find((b) => b.textContent.trim() === '按条件筛选');
+        btn?.click();
+      });
+      await sleep(200);
+      await page.evaluate((op, val) => {
+        const pop = document.querySelector('[data-testid="column-filter-popover"]');
+        const sel = pop?.querySelector('select');
+        if (sel) {
+          Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(sel, op);
+          sel.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+        const inp = pop?.querySelector('input[type="text"]');
+        if (inp) {
+          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(inp, val);
+          inp.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+      }, opVal, inputVal);
+      await sleep(200);
+      await page.evaluate(() => {
+        const btn = [...document.querySelectorAll('[data-testid="column-filter-popover"] button')].find((b) => b.textContent.trim() === '应用筛选');
+        btn?.click();
+      });
+      await sleep(700);
+    };
+    await applyColConditionFilter('c1', 'gt', '0.61');
     const keptLow = await columnTexts(page, 1);
-    await filterInput.click({ clickCount: 3 });
-    await filterInput.type('61');
-    await sleep(700);
+    await applyColConditionFilter('c1', 'gt', '61');
     const keptHigh = await columnTexts(page, 1);
-    check('number filter compares raw values (> 0.61 keeps 61.4%)', keptLow['Gross margin'] === '61.4%' && pickGreater, JSON.stringify(Object.keys(keptLow).slice(0, 6)));
+    check('number filter compares raw values (> 0.61 keeps 61.4%)', keptLow['Gross margin'] === '61.4%', JSON.stringify(Object.keys(keptLow).slice(0, 6)));
     check('number filter does not match on the text (> 61 drops 61.4%)', keptHigh['Gross margin'] === undefined, JSON.stringify(Object.keys(keptHigh).slice(0, 6)));
     await page.screenshot({ path: path.join(OUT, '04_number_filter_raw.png') });
     await page.click('[data-testid="filter-status"] button').catch(() => {});
-    await page.keyboard.press('Escape');
     await sleep(400);
 
     // Export dialog offers the content choice with raw selected.
     await page.evaluate(() => {
-      const btn = [...document.querySelectorAll('button')].find((b) => b.textContent.includes('导出当前工作表'));
+      const btn = [...document.querySelectorAll('header button')].find((b) => b.textContent.trim() === '导出' || b.textContent.includes('导出当前工作表'));
       btn?.click();
     });
     await page.waitForSelector('[data-testid="export-content"]', { timeout: 5000 }).catch(() => {});

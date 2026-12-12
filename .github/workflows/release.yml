@@ -15,7 +15,7 @@ jobs:
       matrix:
         include:
           - platform: 'macos-latest'
-            args: '--bundles dmg'
+            args: '--bundles dmg --target universal-apple-darwin'
           - platform: 'windows-latest'
             args: '--bundles nsis,msi'
 
@@ -27,7 +27,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version-file: tablesmith/.nvmrc
           cache: 'npm'
           cache-dependency-path: tablesmith/package-lock.json
 
@@ -36,14 +36,14 @@ jobs:
         with:
           targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
 
-      - name: Install dependencies (macOS)
-        if: matrix.platform == 'macos-latest'
-        run: |
-          echo "macOS toolchain ready"
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: tablesmith/src-tauri
 
       - name: Install frontend dependencies
         working-directory: ./tablesmith
-        run: npm install --legacy-peer-deps
+        run: npm ci --no-audit --no-fund
 
       - name: Build Tauri App
         uses: tauri-apps/tauri-action@v0
@@ -53,7 +53,40 @@ jobs:
           projectPath: './tablesmith'
           tagName: ${{ github.ref_name }}
           releaseName: 'Tablesmith ${{ github.ref_name }}'
-          releaseBody: '表匠 Tablesmith 桌面数据转换与可视化工具安装包'
+          releaseBody: |
+            表匠 Tablesmith 离线桌面数据转换与可视化工具安装包（内嵌 SIL OFL-1.1 开源中文字体子集）。
+
+            ### macOS 首次启动放行指引（Ad-hoc 签名）
+            1. 在「应用程序」目录右键 `Tablesmith.app` → 点击「打开」→ 再次点击「打开」；或
+            2. 终端执行 `xattr -cr /Applications/Tablesmith.app`。
           releaseDraft: false
           prerelease: false
           args: ${{ matrix.args }}
+
+      - name: Package Windows Portable ZIP & SHA256SUMS
+        if: matrix.platform == 'windows-latest'
+        shell: pwsh
+        run: |
+          $ver = (Get-Content tablesmith/package.json -Raw | ConvertFrom-Json).version
+          $outDir = "release-artifacts"
+          New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+          $portableDir = "$outDir/Tablesmith_${ver}_x64-portable"
+          New-Item -ItemType Directory -Force -Path "$portableDir/resources/fonts" | Out-Null
+          Copy-Item "tablesmith/src-tauri/target/release/tablesmith.exe" "$portableDir/tablesmith.exe"
+          Copy-Item "tablesmith/src-tauri/resources/fonts/*" "$portableDir/resources/fonts/"
+          Compress-Archive -Path "$portableDir/*" -DestinationPath "$outDir/Tablesmith_${ver}_x64-portable.zip" -Force
+          Get-ChildItem -Path "tablesmith/src-tauri/target/release/bundle" -Recurse -Include *.exe,*.msi -ErrorAction SilentlyContinue |
+            Copy-Item -Destination $outDir
+          Get-ChildItem -Path $outDir -File | Sort-Object Name | ForEach-Object {
+            $h = (Get-FileHash -Algorithm SHA256 -Path $_.FullName).Hash.ToLowerInvariant()
+            "$h  $($_.Name)"
+          } | Set-Content -Encoding utf8NoBOM "$outDir/SHA256SUMS.txt"
+
+      - name: Upload portable & checksums
+        if: matrix.platform == 'windows-latest'
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-portable-and-checksums
+          path: |
+            release-artifacts/*.zip
+            release-artifacts/SHA256SUMS.txt

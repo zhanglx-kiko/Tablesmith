@@ -143,21 +143,35 @@ async function clickCell(page, rowIndex, col) {
     await page.evaluate(() => document.querySelector('[data-testid="health-toggle"]')?.click());
     await sleep(300);
 
-    // Column filter on currency = USD: every remaining row keeps its own formula.
-    const filtered = await page.evaluate(async () => {
-      const header = document.querySelector('.ag-header-cell[col-id="c4"] .ag-header-cell-menu-button, .ag-header-cell[col-id="c4"] .ag-header-icon');
-      header?.click();
-      await new Promise((r) => setTimeout(r, 400));
-      const input = document.querySelector('.ag-filter input[type="text"], .ag-filter input:not([type])');
-      if (!input) return null;
-      input.value = 'USD';
-      input.dispatchEvent(new Event('input', { bubbles: true }));
-      await new Promise((r) => setTimeout(r, 600));
-      document.body.click();
-      return document.querySelector('[data-testid="filter-status"]')?.textContent ?? '';
+    // Column filter on currency = USD via V1.0.0 backend ColumnFilterPopover: every remaining row keeps its own formula.
+    await scrollTo(page, 'left');
+    await page.click('.ag-header-cell[col-id="c4"] button[aria-label^="筛选列 "]');
+    await page.waitForSelector('[data-testid="column-filter-popover"]', { timeout: 5000 });
+    await page.evaluate(() => {
+      const btn = [...document.querySelectorAll('[data-testid="column-filter-popover"] button')].find((b) => b.textContent.trim() === '按条件筛选');
+      btn?.click();
     });
-    await sleep(500);
-    await page.keyboard.press('Escape');
+    await sleep(200);
+    await page.evaluate(() => {
+      const pop = document.querySelector('[data-testid="column-filter-popover"]');
+      const sel = pop?.querySelector('select');
+      if (sel) {
+        Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(sel, 'eq');
+        sel.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+      const inp = pop?.querySelector('input[type="text"]');
+      if (inp) {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(inp, 'USD');
+        inp.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+    });
+    await sleep(200);
+    await page.evaluate(() => {
+      const btn = [...document.querySelectorAll('[data-testid="column-filter-popover"] button')].find((b) => b.textContent.trim() === '应用筛选');
+      btn?.click();
+    });
+    await sleep(700);
+    const filtered = await page.$eval('[data-testid="filter-status"]', (e) => e.textContent.trim()).catch(() => '');
     await scrollTo(page, 'left');
     const after = await gridCells(page);
     // Each shown row's id column (c0, "A-n") tells which source row it is: A-n is data row n-1.

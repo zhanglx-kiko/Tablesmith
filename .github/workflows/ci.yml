@@ -1,0 +1,82 @@
+name: "CI Quality Gates"
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+jobs:
+  version-encoding-security:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Verify tri-manifest version alignment (1.0.0) & UTF-8 no-BOM + LF
+        run: |
+          python3 - <<'PY'
+          import json, pathlib, re, sys
+          root = pathlib.Path("tablesmith")
+          pkg = json.loads((root / "package.json").read_text("utf-8"))["version"]
+          conf = json.loads((root / "src-tauri" / "tauri.conf.json").read_text("utf-8"))["version"]
+          cargo = re.search(r'^version\s*=\s*"([^"]+)"', (root / "src-tauri" / "Cargo.toml").read_text("utf-8"), re.M).group(1)
+          assert pkg == conf == cargo, f"Version mismatch: package.json={pkg}, tauri.conf.json={conf}, Cargo.toml={cargo}"
+          print(f"All three manifests aligned at version {pkg}")
+
+          forbidden_pkg = {"jspdf", "html2canvas", "echarts-for-react", "papaparse", "fast-xml-parser", "js-yaml", "@tauri-apps/plugin-shell"}
+          all_deps = set(json.loads((root / "package.json").read_text("utf-8")).get("dependencies", {})) | set(json.loads((root / "package.json").read_text("utf-8")).get("devDependencies", {}))
+          leaked = forbidden_pkg & all_deps
+          assert not leaked, f"Forbidden legacy packages present: {leaked}"
+
+          exts = {".ts", ".tsx", ".js", ".cjs", ".css", ".rs", ".toml", ".json", ".yml", ".yaml", ".md"}
+          bad = []
+          for base in [root / "src", root / "src-tauri" / "src", pathlib.Path(".github")]:
+              if not base.exists():
+                  continue
+              for p in base.rglob("*"):
+                  if p.is_file() and p.suffix in exts:
+                      raw = p.read_bytes()
+                      if raw.startswith(b"\xef\xbb\xbf"):
+                          bad.append(f"BOM: {p}")
+                      if b"\r\n" in raw:
+                          bad.append(f"CRLF: {p}")
+          assert not bad, "Encoding/newline violations:\n" + "\n".join(bad[:20])
+          print("UTF-8 no-BOM & LF verified across source trees")
+          PY
+
+      - name: Secret scan (Gitleaks)
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  frontend-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: tablesmith/.nvmrc
+          cache: npm
+          cache-dependency-path: tablesmith/package-lock.json
+      - working-directory: tablesmith
+        run: |
+          npm ci --no-audit --no-fund
+          npx tsc --noEmit
+          npm test
+          npm run build
+
+  rust-check:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: tablesmith/src-tauri
+      - working-directory: tablesmith/src-tauri
+        run: |
+          cargo clippy --all-targets -- -D warnings
+          cargo test --lib

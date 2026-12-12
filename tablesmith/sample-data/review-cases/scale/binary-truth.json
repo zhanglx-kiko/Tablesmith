@@ -1,0 +1,9 @@
+{
+  "workbook": "dispatch-boundary-50010.xlsb",
+  "synthetic": true,
+  "sha256": "8fba9ef6e7bd2b06f9d11a9e727ddafde14a78c1e9dfe9a7dc61d5856779ea17",
+  "equivalent_xlsx": "dispatch-boundary-50010.xlsx",
+  "expected_values_and_formulas": "truth.json",
+  "native_format": "Excel Binary Workbook (50)",
+  "verification": "独立 Excel 实例打开并校验 XLSX，装箱件数从 12 改为 13 时 G50002 从 54 变为 58；恢复后原生另存为 XLSB。重新打开 XLSB 逐行比对 50,010 行的六个明细字段，核对 7 个抽检公式和 4 个汇总数字。"
+}

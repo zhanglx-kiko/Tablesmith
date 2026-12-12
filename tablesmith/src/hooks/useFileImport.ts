@@ -1,131 +1,266 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { useDataStore } from '../store/useDataStore';
+import { useCallback, useMemo, useRef } from 'react';
+import { open } from '@tauri-apps/plugin-dialog';
 import {
-  describeImportError,
-  importFromClipboard,
-  importPaths,
-  onFileDrop,
-  pickAndImportFiles,
-  type ImportOutcome,
-} from '../services/fileService';
+  appendSheetFormulas,
+  cancelTask,
+  importClipboardText,
+  importFileToWorkspace,
+  importRawWorkbook,
+  readFileBytes,
+  unpackAppError,
+  workspaceSetActive,
+} from '../ipc/client';
+import { createTaskId } from '../ipc/progress';
+import {
+  extractFallbackFormulas,
+  parseFallbackWorkbookChunks,
+} from '../services/fallback/fallbackClient';
+import { useDataStore } from '../store/useDataStore';
 
-export interface FileImportApi {
-  /** Name of the file being parsed, or a placeholder while the picker is open. */
-  busyLabel: string | null;
-  /** True while files are dragged over the window. */
-  isDragging: boolean;
-  pickFiles: () => Promise<void>;
-  pasteClipboard: () => Promise<void>;
-  cancelImport: () => void;
+export const SUPPORTED_IMPORT_EXTENSIONS = [
+  'xlsx',
+  'xlsm',
+  'xlsb',
+  'xls',
+  'ods',
+  'csv',
+  'tsv',
+  'txt',
+  'json',
+  'jsonl',
+  'ndjson',
+  'yaml',
+  'yml',
+  'xml',
+  'xsd',
+];
+
+export interface FileImportControls {
+  importFilePaths: (paths: string[]) => Promise<void>;
+  pickAndImportFiles: () => Promise<void>;
+  importFromClipboard: () => Promise<void>;
+  cancelActiveImport: () => Promise<void>;
 }
 
-function isAbort(err: unknown): boolean {
-  return err instanceof DOMException && err.name === 'AbortError';
-}
+export function useFileImport(): FileImportControls {
+  const activeTaskIdRef = useRef<string | null>(null);
+  const addDataset = useDataStore((s) => s.addDataset);
+  const setActiveProgress = useDataStore((s) => s.setActiveProgress);
+  const pushToast = useDataStore((s) => s.pushToast);
 
-/**
- * One import flow for every entry point (picker, window drop, clipboard): parses in a
- * worker, adds each successful file to the store, and reports failures and notices
- * through toasts. Pending parses are cancelled when the owning component unmounts.
- */
-export function useFileImport(): FileImportApi {
-  const addFile = useDataStore((s) => s.addFile);
-  const showToast = useDataStore((s) => s.showToast);
-  const [busyLabel, setBusyLabel] = useState<string | null>(null);
-  const [isDragging, setIsDragging] = useState(false);
-  const controllerRef = useRef<AbortController | null>(null);
+  const cancelActiveImport = useCallback(async (): Promise<void> => {
+    const id = activeTaskIdRef.current;
+    if (id) {
+      await cancelTask(id).catch(() => false);
+    }
+  }, []);
 
-  useEffect(() => () => controllerRef.current?.abort(), []);
+  const importSinglePath = useCallback(
+    async (filePath: string): Promise<void> => {
+      const taskId = createTaskId('import');
+      activeTaskIdRef.current = taskId;
+      const baseName = filePath.split(/[/\\]/).pop() ?? filePath;
 
-  const report = useCallback(
-    (outcomes: ImportOutcome[]) => {
-      for (const o of outcomes) {
-        if (!o.ok) continue;
-        addFile(o.result.file);
-        const sheetCount = o.result.file.sheets.length;
-        const rowCount = o.result.file.sheets.reduce((n, s) => n + s.rows.length, 0);
-        const summary = `${sheetCount} 个工作表，共 ${rowCount.toLocaleString()} 行`;
-        const noteCount = o.result.notices.length;
-        if (noteCount > 0) {
-          // Details stay on the file (FileData.importNotes) and are listed above its table.
-          showToast({
-            type: 'info',
-            title: `已导入 ${o.fileName}`,
-            message: `${summary}；${noteCount} 条导入说明，见表格上方`,
-            duration: 5000,
-          });
-        } else if (outcomes.length > 1) {
-          showToast({ type: 'success', title: `已导入 ${o.fileName}`, message: summary, duration: 3000 });
-        }
-      }
-      for (const o of outcomes) {
-        if (o.ok) continue;
-        showToast({ type: 'error', title: `无法导入 ${o.fileName}`, message: o.message, duration: 0 });
-      }
-    },
-    [addFile, showToast],
-  );
-
-  const runImport = useCallback(
-    async (label: string, task: (signal: AbortSignal) => Promise<ImportOutcome[]>) => {
-      controllerRef.current?.abort();
-      const controller = new AbortController();
-      controllerRef.current = controller;
-      setBusyLabel(label);
       try {
-        report(await task(controller.signal));
-      } catch (err) {
-        if (!isAbort(err)) {
-          showToast({ type: 'error', title: '导入失败', message: describeImportError(err), duration: 0 });
-        }
-      } finally {
-        if (controllerRef.current === controller) {
-          controllerRef.current = null;
-          setBusyLabel(null);
-        }
-      }
-    },
-    [report, showToast],
-  );
+        const outcome = await importFileToWorkspace(filePath, taskId, (progress) => {
+          setActiveProgress(progress);
+        });
 
-  const pickFiles = useCallback(() => runImport('正在读取文件…', (signal) => pickAndImportFiles(signal)), [runImport]);
-
-  const pasteClipboard = useCallback(
-    () =>
-      runImport('正在读取剪贴板…', async () => {
-        try {
-          const result = await importFromClipboard();
-          return [{ ok: true, fileName: result.file.fileName, result }];
-        } catch (err) {
-          return [{ ok: false, fileName: '剪贴板内容', message: describeImportError(err) }];
-        }
-      }),
-    [runImport],
-  );
-
-  useEffect(
-    () =>
-      onFileDrop((event) => {
-        if (event.type !== 'drop') {
-          setIsDragging(event.type === 'over');
+        if (outcome.kind === 'imported') {
+          addDataset(outcome.dataset, outcome.workspaceBytes);
+          const nextIdx = useDataStore.getState().datasets.length - 1;
+          void workspaceSetActive(nextIdx, 0).catch(() => {});
+          if (outcome.dataset.importNotes.length > 0) {
+            pushToast({
+              type: 'info',
+              message: `已导入「${outcome.dataset.fileName}」，包含 ${outcome.dataset.importNotes.length} 条导入说明`,
+            });
+          } else {
+            pushToast({
+              type: 'success',
+              message: `已导入「${outcome.dataset.fileName}」（${outcome.dataset.sheets.length} 张工作表）`,
+            });
+          }
           return;
         }
-        setIsDragging(false);
-        const { paths } = event;
-        if (paths.length === 0) return;
-        const label = paths.length === 1 ? '正在解析拖入的文件…' : `正在解析 ${paths.length} 个文件…`;
-        void runImport(label, (signal) => importPaths(paths, signal));
-      }),
-    [runImport],
+
+        if (outcome.kind === 'needsFormulaBytes') {
+          const datasetWithFormulas = {
+            ...outcome.dataset,
+            sheets: outcome.dataset.sheets.map((s) => ({ ...s })),
+          };
+          try {
+            const bytes = await readFileBytes(filePath);
+            const sheetNames = datasetWithFormulas.sheets.map((s) => s.name);
+            const patches = await extractFallbackFormulas(bytes, sheetNames);
+            if (patches.length > 0) {
+              const res = await appendSheetFormulas(datasetWithFormulas.datasetId, patches);
+              if (res.updatedCount > 0) {
+                for (const patch of patches) {
+                  const target = datasetWithFormulas.sheets[patch.sheetIndex];
+                  if (target && patch.formulas.length > 0) {
+                    target.hasFormulas = true;
+                  }
+                }
+              }
+            }
+          } catch {
+            // Formula extraction failure is non-fatal; values are already safely imported
+          }
+          addDataset(datasetWithFormulas, outcome.workspaceBytes);
+          const nextIdx = useDataStore.getState().datasets.length - 1;
+          void workspaceSetActive(nextIdx, 0).catch(() => {});
+          pushToast({
+            type: 'success',
+            message: `已导入「${datasetWithFormulas.fileName}」（${datasetWithFormulas.sheets.length} 张工作表）`,
+          });
+          return;
+        }
+
+        // NeedsFallback: read ZIP-preflighted bytes from Rust and parse in isolated SheetJS Worker
+        setActiveProgress({
+          taskId,
+          phase: 'reading',
+          processedRows: 0,
+          message: `正在使用隔离引擎解析「${outcome.fileName}」…`,
+        });
+        const bytes = await readFileBytes(filePath);
+        let sessionId: string | undefined;
+        let finalDataset = undefined;
+        let finalBytes = 0;
+
+        await parseFallbackWorkbookChunks(bytes, async (workbook, chunkIndex, isLastChunk) => {
+          const resp = await importRawWorkbook({
+            fileName: outcome.fileName,
+            fileType: outcome.fileType,
+            workbook,
+            taskId,
+            sessionId,
+            chunkIndex,
+            isLastChunk,
+          });
+          sessionId = resp.sessionId;
+          if (resp.dataset) {
+            finalDataset = resp.dataset;
+            finalBytes = resp.workspaceBytes ?? 0;
+          }
+        });
+
+        if (finalDataset) {
+          addDataset(finalDataset, finalBytes);
+          const nextIdx = useDataStore.getState().datasets.length - 1;
+          void workspaceSetActive(nextIdx, 0).catch(() => {});
+          pushToast({
+            type: 'success',
+            message: `已导入「${outcome.fileName}」`,
+          });
+        }
+      } catch (err: unknown) {
+        const appErr = unpackAppError(err);
+        if (appErr.code === 'CANCELLED') {
+          return;
+        }
+        pushToast({
+          type: 'error',
+          message: `导入「${baseName}」失败：${appErr.message}`,
+          persistent: true,
+        });
+      } finally {
+        if (activeTaskIdRef.current === taskId) {
+          activeTaskIdRef.current = null;
+          setActiveProgress(null);
+        }
+      }
+    },
+    [addDataset, pushToast, setActiveProgress],
   );
 
-  const cancelImport = useCallback(() => {
-    if (!controllerRef.current) return;
-    controllerRef.current.abort();
-    controllerRef.current = null;
-    setBusyLabel(null);
-    showToast({ type: 'info', title: '已取消导入', duration: 2500 });
-  }, [showToast]);
+  const importFilePaths = useCallback(
+    async (paths: string[]): Promise<void> => {
+      for (const p of paths) {
+        await importSinglePath(p);
+      }
+    },
+    [importSinglePath],
+  );
 
-  return { busyLabel, isDragging, pickFiles, pasteClipboard, cancelImport };
+  const pickAndImportFiles = useCallback(async (): Promise<void> => {
+    const selected = await open({
+      multiple: true,
+      title: '选择要导入的数据文件',
+      filters: [
+        {
+          name: '支持的表格与结构化文件',
+          extensions: SUPPORTED_IMPORT_EXTENSIONS,
+        },
+      ],
+    });
+    if (!selected) return;
+    const list = Array.isArray(selected) ? selected : [selected];
+    if (list.length > 0) {
+      await importFilePaths(list);
+    }
+  }, [importFilePaths]);
+
+  const importFromClipboard = useCallback(async (): Promise<void> => {
+    const taskId = createTaskId('clip');
+    activeTaskIdRef.current = taskId;
+    try {
+      let text = '';
+      let html: string | undefined;
+
+      if (navigator.clipboard && typeof navigator.clipboard.read === 'function') {
+        try {
+          const items = await navigator.clipboard.read();
+          for (const item of items) {
+            if (item.types.includes('text/html') && !html) {
+              const blob = await item.getType('text/html');
+              html = await blob.text();
+            }
+            if (item.types.includes('text/plain') && !text) {
+              const blob = await item.getType('text/plain');
+              text = await blob.text();
+            }
+          }
+        } catch {
+          text = await navigator.clipboard.readText();
+        }
+      } else if (navigator.clipboard && typeof navigator.clipboard.readText === 'function') {
+        text = await navigator.clipboard.readText();
+      }
+
+      const res = await importClipboardText(text, html, taskId, (p) => setActiveProgress(p));
+      addDataset(res.dataset, res.workspaceBytes);
+      const nextIdx = useDataStore.getState().datasets.length - 1;
+      void workspaceSetActive(nextIdx, 0).catch(() => {});
+      pushToast({
+        type: 'success',
+        message: `已从剪贴板导入「${res.dataset.fileName}」`,
+      });
+    } catch (err: unknown) {
+      const appErr = unpackAppError(err);
+      if (appErr.code !== 'CANCELLED') {
+        pushToast({
+          type: 'error',
+          message: `剪贴板导入失败：${appErr.message}`,
+          persistent: true,
+        });
+      }
+    } finally {
+      if (activeTaskIdRef.current === taskId) {
+        activeTaskIdRef.current = null;
+        setActiveProgress(null);
+      }
+    }
+  }, [addDataset, pushToast, setActiveProgress]);
+
+  return useMemo(
+    () => ({
+      importFilePaths,
+      pickAndImportFiles,
+      importFromClipboard,
+      cancelActiveImport,
+    }),
+    [importFilePaths, pickAndImportFiles, importFromClipboard, cancelActiveImport],
+  );
 }

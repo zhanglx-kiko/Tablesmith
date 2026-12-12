@@ -1,0 +1,10 @@
+title = "Tablesmith Gitleaks Configuration"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Exclude gitignored Rust compiled build artifacts (e.g., libduckdb-sys mbedTLS pkparse.o)"
+paths = [
+  '''^tablesmith/src-tauri/target/''',
+]

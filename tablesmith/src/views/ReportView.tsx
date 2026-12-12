@@ -1,544 +1,1054 @@
-import React, { useState, useMemo, useRef } from 'react';
-import ReactECharts from 'echarts-for-react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import * as echarts from 'echarts';
 import {
-  FileText,
+  ArrowDown,
+  ArrowUp,
+  BarChart3,
+  Copy,
   Download,
-  Printer,
-  Sparkles,
-  BarChart2,
-  Table as TableIcon,
+  FileText,
+  Heading1,
+  Layers,
+  LayoutGrid,
   Loader2,
-  CheckCircle2,
+  Printer,
+  Scissors,
+  Table2,
+  Trash2,
 } from 'lucide-react';
-import { useDataStore } from '../store/useDataStore';
-import { buildChartOption } from '../services/chartService';
-import { exportReportToPdf, printReport } from '../services/reportService';
-import EmptyDataState from '../components/EmptyDataState';
-import ExportModal from '../components/ExportModal';
-import { parseNumericCell } from '../utils/numberUtils';
-import { pickDefaultColumns } from '../utils/sheetColumns';
-import type { ChartType, ChartConfig } from '../types';
+import EmptyDataState from '../components/common/EmptyDataState';
+import {
+  exportVectorPdf,
+  pickExportDir,
+  queryChartSeries,
+  queryKpiMetrics,
+  querySheetPage,
+  unpackAppError,
+} from '../ipc/client';
+import { createTaskId } from '../ipc/progress';
+import { useGlobalShortcuts } from '../hooks/useGlobalShortcuts';
+import { buildChartOption } from '../services/chartOptionBuilder';
+import {
+  parseSafeMarkdown,
+  type InlineSpan,
+} from '../services/markdownSanitizer';
+import { renderOptionToSvgString } from '../services/svgChartExporter';
+import {
+  selectActiveDataset,
+  selectActiveSheet,
+  useDataStore,
+} from '../store/useDataStore';
+import type {
+  ChartSeriesPayload,
+  KpiMetricResult,
+  PageRow,
+  ReportBlock,
+  ReportChartSource,
+  ReportDocumentSpec,
+  ReportKpiItem,
+  SheetMeta,
+} from '../types';
 
-/** KPI cards show at most two decimals; the table below keeps full precision. */
-function formatKpi(value: number): string {
-  return value.toLocaleString('zh-CN', { maximumFractionDigits: 2 });
+function joinPath(dir: string, fileName: string): string {
+  const clean = dir.replace(/[/\\]+$/, '');
+  const sep = clean.includes('\\') ? '\\' : '/';
+  return `${clean}${sep}${fileName}`;
 }
 
-/** Step the font down for long numbers so they stay inside the card. */
-function kpiValueSize(value: number): string {
-  const len = formatKpi(value).length;
-  if (len > 16) return 'text-base';
-  if (len > 12) return 'text-lg';
-  return 'text-2xl';
+function renderInlineSpans(spans: InlineSpan[]): React.ReactNode {
+  return spans.map((sp, i) => {
+    if (sp.kind === 'bold') return <strong key={i}>{sp.text}</strong>;
+    if (sp.kind === 'italic') return <em key={i}>{sp.text}</em>;
+    return <React.Fragment key={i}>{sp.text}</React.Fragment>;
+  });
+}
+
+/** Controlled ECharts preview card inside A4 paper (zero dangerouslySetInnerHTML). */
+const ReportChartPreview: React.FC<{
+  title: string;
+  source?: ReportChartSource;
+  onPayloadReady?: (payload: ChartSeriesPayload) => void;
+}> = ({ title, source, onPayloadReady }) => {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const instanceRef = useRef<echarts.ECharts | null>(null);
+  const [payload, setPayload] = useState<ChartSeriesPayload | null>(null);
+
+  useEffect(() => {
+    if (!source) return;
+    let alive = true;
+    void queryChartSeries({
+      sheetId: source.sheetId,
+      config: source.queryConfig,
+      useWorkingSteps: source.useWorkingSteps,
+      taskId: createTaskId('rpt_chart'),
+    })
+      .then((res) => {
+        if (!alive) return;
+        setPayload(res);
+        onPayloadReady?.(res);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [source, onPayloadReady]);
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const inst = echarts.init(el, undefined, { renderer: 'canvas' });
+    instanceRef.current = inst;
+    const ro = new ResizeObserver(() => instanceRef.current?.resize());
+    ro.observe(el);
+    return () => {
+      ro.disconnect();
+      inst.dispose();
+      instanceRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!instanceRef.current || !payload || !source) return;
+    const opt = buildChartOption(payload, {
+      chartType: source.queryConfig.chartType,
+      barStackMode: source.queryConfig.barStackMode ?? 'grouped',
+      smoothLine: false,
+      showSymbols: true,
+      donutPie: true,
+      paletteTheme: source.paletteTheme,
+      lightness: source.lightness,
+      showLabels: true,
+      showGrid: true,
+      xLabelRotate: 0,
+      title: undefined,
+      isDark: false, // A4 paper is always crisp white for print fidelity
+      forStaticExport: true,
+    });
+    instanceRef.current.setOption(opt, { notMerge: true });
+  }, [payload, source]);
+
+  return (
+    <div className="space-y-1.5">
+      {title && <h3 className="text-sm font-semibold text-slate-900">{title}</h3>}
+      <div className="w-full h-56 rounded border border-slate-200 bg-white p-1">
+        <div ref={containerRef} className="w-full h-full" />
+      </div>
+    </div>
+  );
+};
+
+/** Live summary table preview block on A4 paper. */
+const ReportSummaryTablePreview: React.FC<{
+  title: string;
+  sheetMeta?: SheetMeta;
+  sheetId: string;
+  useWorkingSteps?: boolean;
+  cols: string[];
+  maxRows: number;
+  valueMode: 'excel' | 'raw';
+}> = ({ title, sheetMeta, sheetId, useWorkingSteps, cols, maxRows, valueMode }) => {
+  const [rows, setRows] = useState<PageRow[]>([]);
+
+  useEffect(() => {
+    let alive = true;
+    void querySheetPage({
+      sheetId,
+      startRow: 0,
+      endRow: Math.min(maxRows, 30),
+      sortModel: [],
+      filterModel: [],
+      valueMode,
+      useWorkingSteps,
+      taskId: createTaskId('rpt_tbl'),
+    })
+      .then((res) => {
+        if (alive) setRows(res.rows);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [sheetId, maxRows, valueMode, useWorkingSteps]);
+
+  const colIndices = useMemo(() => {
+    if (!sheetMeta) return [];
+    return cols
+      .map((c) => sheetMeta.headers.indexOf(c))
+      .filter((idx) => idx >= 0);
+  }, [sheetMeta, cols]);
+
+  return (
+    <div className="space-y-1.5">
+      {title && <h3 className="text-sm font-semibold text-slate-900">{title}</h3>}
+      <div className="overflow-x-auto border border-slate-300 rounded">
+        <table className="w-full text-[11px] border-collapse text-slate-900">
+          <thead>
+            <tr className="bg-slate-100 border-b border-slate-300">
+              {colIndices.map((ci) => (
+                <th key={ci} className="px-2 py-1.5 text-left font-semibold border-r border-slate-200 last:border-r-0">
+                  {sheetMeta?.headers[ci] ?? ''}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={r.rowId} className="border-b border-slate-200 last:border-b-0 odd:bg-white even:bg-slate-50/70">
+                {colIndices.map((ci) => {
+                  const text =
+                    valueMode === 'excel' && r.display?.[ci] !== undefined
+                      ? r.display[ci]
+                      : r.cells[ci] ?? '';
+                  return (
+                    <td
+                      key={ci}
+                      className={`px-2 py-1 border-r border-slate-200 last:border-r-0 ${
+                        sheetMeta?.columnProfiles[ci] === 'number' ? 'text-right tabular-nums' : ''
+                      }`}
+                    >
+                      {text}
+                    </td>
+                  );
+                })}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {maxRows > 30 && (
+        <div className="text-[10px] text-slate-500">
+          预览显示前 30 行；导出 PDF 将完整包含最多 {maxRows} 行并跨页自动重复表头。
+        </div>
+      )}
+    </div>
+  );
+};
+
+function createDefaultBlocks(datasetName: string, sheet: SheetMeta): ReportBlock[] {
+  const numCols = sheet.headers.filter((_, i) => sheet.columnProfiles[i] === 'number');
+  const kpiCols = numCols.length > 0 ? numCols.slice(0, 3) : sheet.headers.slice(0, 2);
+  const kpiItems: ReportKpiItem[] = kpiCols.map((col, idx) => ({
+    id: `kpi_${idx + 1}`,
+    label: `${col}总和`,
+    sheetId: sheet.sheetId,
+    col,
+    agg: numCols.includes(col) ? 'sum' : 'count',
+  }));
+
+  const xCol =
+    sheet.headers.find((_, i) => sheet.columnProfiles[i] !== 'number') ?? sheet.headers[0] ?? '';
+  const yCol = numCols[0] ?? sheet.headers.find((h) => h !== xCol) ?? sheet.headers[0] ?? '';
+
+  return [
+    {
+      id: 'blk_header',
+      type: 'header',
+      title: `${datasetName.replace(/\.[^.]+$/, '')} 数据分析报告`,
+      subtitle: `工作表：${sheet.name}（共 ${sheet.rowCount.toLocaleString('zh-CN')} 行）`,
+      author: 'Tablesmith',
+      date: new Date().toISOString().slice(0, 10),
+      showDivider: true,
+    },
+    {
+      id: 'blk_kpi',
+      type: 'kpiRow',
+      items: kpiItems,
+    },
+    {
+      id: 'blk_chart',
+      type: 'chart',
+      title: `${xCol} × ${yCol} 分布概览`,
+      chartSource: {
+        sheetId: sheet.sheetId,
+        queryConfig: {
+          chartType: 'bar',
+          barStackMode: 'grouped',
+          xField: xCol,
+          series: yCol ? [{ yField: yCol, renderAs: 'bar', yAxisIndex: 0, agg: 'sum' }] : [],
+          maxPoints: 30,
+        },
+        paletteTheme: 'business',
+        lightness: 50,
+      },
+      svgContent: '',
+      aspectRatio: 2.1,
+    },
+    {
+      id: 'blk_table',
+      type: 'summaryTable',
+      title: '核心数据明细摘要',
+      sheetId: sheet.sheetId,
+      cols: sheet.headers.slice(0, 6),
+      maxRows: Math.min(sheet.rowCount, 120),
+      valueMode: sheet.hasDisplay ? 'excel' : 'raw',
+    },
+    {
+      id: 'blk_notes',
+      type: 'markdownNotes',
+      title: '分析结论与备注',
+      markdown: '## 核心观察\n- 本报告由表匠本地矢量排版引擎自动生成。\n- 支持跨页长表自动重复表头与高清矢量图表无损缩放。',
+    },
+  ];
 }
 
 const ReportView: React.FC = () => {
-  const { files, activeFileIndex, activeSheetIndex, setActiveFile, setActiveSheet } =
-    useDataStore();
+  const datasets = useDataStore((s) => s.datasets);
+  const activeDataset = useDataStore(selectActiveDataset);
+  const activeSheet = useDataStore(selectActiveSheet);
+  const lastExportDir = useDataStore((s) => s.lastExportDir);
+  const setLastExportDir = useDataStore((s) => s.setLastExportDir);
+  const setActiveProgress = useDataStore((s) => s.setActiveProgress);
+  const pushToast = useDataStore((s) => s.pushToast);
 
-  const reportRef = useRef<HTMLDivElement>(null);
-  const [isExporting, setIsExporting] = useState(false);
-  const [exportSuccess, setExportSuccess] = useState(false);
+  const [orientation, setOrientation] = useState<'portrait' | 'landscape'>('portrait');
+  const [headerText, setHeaderText] = useState('表匠 Tablesmith · 本地数据分析报告');
+  const [showPageNumbers, setShowPageNumbers] = useState(true);
+  const [blocks, setBlocks] = useState<ReportBlock[]>([]);
+  const [selectedBlockId, setSelectedBlockId] = useState<string | null>(null);
+  const [kpiResults, setKpiResults] = useState<Record<string, KpiMetricResult>>({});
+  const [exporting, setExporting] = useState(false);
 
-  const activeFile = files[activeFileIndex] ?? null;
-  const currentSheet = activeFile?.sheets[activeSheetIndex] ?? null;
+  const chartPayloadCacheRef = useRef<Map<string, ChartSeriesPayload>>(new Map());
 
-  // Report metadata
-  const [reportTitle, setReportTitle] = useState('业务运营与数据统计报告');
-  const [reportSubtitle, setReportSubtitle] = useState('基于导入报表的多维度综合数据分析');
-  const [reportAuthor, setReportAuthor] = useState('数据分析部');
-  const [reportDate, setReportDate] = useState(() => new Date().toLocaleDateString('zh-CN'));
-  const [analysisNotes, setAnalysisNotes] = useState(
-    '根据上述报表统计显示，各项核心指标运行平稳，整体增长趋势向好。建议后续重点关注高净值品类及转化率优化。',
+  const sheetById = useMemo(() => {
+    const map = new Map<string, SheetMeta>();
+    for (const ds of datasets) {
+      for (const sh of ds.sheets) map.set(sh.sheetId, sh);
+    }
+    return map;
+  }, [datasets]);
+
+  // Initialize default 4+1 block template on first entry when activeSheet is ready
+  useEffect(() => {
+    if (!activeDataset || !activeSheet) return;
+    if (blocks.length === 0) {
+      const defaults = createDefaultBlocks(activeDataset.fileName, activeSheet);
+      setBlocks(defaults);
+      setSelectedBlockId(defaults[0]?.id ?? null);
+    }
+  }, [activeDataset, activeSheet, blocks.length]);
+
+  // Compute live KPI metrics for all kpiRow blocks
+  const allKpiItems = useMemo(
+    () => blocks.flatMap((b) => (b.type === 'kpiRow' ? b.items : [])),
+    [blocks],
   );
 
-  // KPI metrics selection
-  const [kpiCol1, setKpiCol1] = useState<string>('');
-  const [kpiCol2, setKpiCol2] = useState<string>('');
-
-  // Chart configuration in report
-  const [chartType, setChartType] = useState<ChartType>('bar');
-  const [chartX, setChartX] = useState<string>('');
-  const [chartYs, setChartYs] = useState<string[]>([]);
-
-  // Table rows limit
-  const [tableRowCount, setTableRowCount] = useState<number>(10);
-
-  // Initialize fields when sheet changes, preferring numeric columns for KPIs and Y axis.
-  React.useEffect(() => {
-    if (!currentSheet || currentSheet.headers.length === 0) {
-      setChartX('');
-      setChartYs([]);
-      setKpiCol1('');
-      setKpiCol2('');
-      return;
-    }
-    const { category, measures } = pickDefaultColumns(currentSheet);
-    const firstY = measures[0] ?? currentSheet.headers.find((h) => h !== category) ?? '';
-    setChartX(category);
-    setChartYs(firstY ? [firstY] : []);
-    setKpiCol1(measures[0] ?? (currentSheet.headers.length > 1 ? currentSheet.headers[1] : ''));
-    setKpiCol2(measures[1] ?? '');
-  }, [currentSheet]);
-
-  const handleChartXChange = (nextX: string) => {
-    setChartX(nextX);
-    if (chartYs[0] === nextX && currentSheet) {
-      const { measures } = pickDefaultColumns(currentSheet);
-      const fallback = measures.find((m) => m !== nextX) ?? currentSheet.headers.find((h) => h !== nextX) ?? '';
-      setChartYs(fallback ? [fallback] : []);
-    }
-  };
-
-  // Compute KPI values
-  const kpiStats = useMemo(() => {
-    if (!currentSheet) return null;
-
-    const calcStat = (colName: string) => {
-      if (!colName) return null;
-      const idx = currentSheet.headers.indexOf(colName);
-      if (idx < 0) return null;
-
-      let sum = 0;
-      let count = 0;
-      currentSheet.rows.forEach((r) => {
-        const val = parseNumericCell(r[idx]);
-        if (!isNaN(val)) {
-          sum += val;
-          count++;
-        }
-      });
-      const avg = count > 0 ? sum / count : 0;
-      return { sum: Number(sum.toFixed(2)), avg: Number(avg.toFixed(2)), count };
+  useEffect(() => {
+    if (allKpiItems.length === 0) return;
+    let alive = true;
+    void queryKpiMetrics(allKpiItems, createTaskId('kpi'))
+      .then((res) => {
+        if (!alive) return;
+        const map: Record<string, KpiMetricResult> = {};
+        for (const r of res.results) map[r.id] = r;
+        setKpiResults(map);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
     };
+  }, [allKpiItems]);
+
+  const buildCompiledReportSpec = useCallback(async (): Promise<ReportDocumentSpec> => {
+    const compiledBlocks: ReportBlock[] = [];
+    for (const blk of blocks) {
+      if (blk.type === 'chart' && blk.chartSource) {
+        let payload = chartPayloadCacheRef.current.get(blk.id);
+        if (!payload) {
+          payload = await queryChartSeries({
+            sheetId: blk.chartSource.sheetId,
+            config: blk.chartSource.queryConfig,
+            useWorkingSteps: blk.chartSource.useWorkingSteps,
+            taskId: createTaskId('pdf_chart'),
+          });
+          chartPayloadCacheRef.current.set(blk.id, payload);
+        }
+        const opt = buildChartOption(payload, {
+          chartType: blk.chartSource.queryConfig.chartType,
+          barStackMode: blk.chartSource.queryConfig.barStackMode ?? 'grouped',
+          smoothLine: false,
+          showSymbols: true,
+          donutPie: true,
+          paletteTheme: blk.chartSource.paletteTheme,
+          lightness: blk.chartSource.lightness,
+          showLabels: true,
+          showGrid: true,
+          xLabelRotate: 0,
+          isDark: false,
+          forStaticExport: true,
+        });
+        const svgContent = renderOptionToSvgString(opt, 820, 360);
+        compiledBlocks.push({ ...blk, svgContent });
+      } else {
+        compiledBlocks.push(blk);
+      }
+    }
 
     return {
-      totalRows: currentSheet.rows.length,
-      stat1: calcStat(kpiCol1),
-      stat2: calcStat(kpiCol2),
+      orientation,
+      headerText: headerText.trim() || undefined,
+      showPageNumbers,
+      blocks: compiledBlocks,
     };
-  }, [currentSheet, kpiCol1, kpiCol2]);
+  }, [blocks, headerText, orientation, showPageNumbers]);
 
-  // Chart options
-  const chartOption = useMemo(() => {
-    if (!currentSheet || !chartX || chartYs.length === 0) return null;
-    const config: ChartConfig = {
-      type: chartType,
-      title: `${currentSheet.name} - 数据可视化趋势`,
-      xField: chartX,
-      yFields: chartYs,
-    };
-    return buildChartOption(config, currentSheet);
-  }, [currentSheet, chartType, chartX, chartYs]);
+  const handleExportPdf = useCallback(
+    async (printPreview: boolean) => {
+      if (exporting || blocks.length === 0) return;
+      setExporting(true);
+      try {
+        let targetPath: string | undefined;
+        if (!printPreview) {
+          let dir = lastExportDir;
+          if (!dir) {
+            const picked = await pickExportDir();
+            if (!picked.dirPath) {
+              setExporting(false);
+              return;
+            }
+            dir = picked.dirPath;
+            setLastExportDir(dir);
+          }
+          const headerBlock = blocks.find((b) => b.type === 'header');
+          const rawTitle =
+            headerBlock && headerBlock.type === 'header' ? headerBlock.title : '数据分析报告';
+          const safe = rawTitle.replace(/[/\\:*?"<>|]/g, '_').slice(0, 60) || 'report';
+          targetPath = joinPath(dir, `${safe}.pdf`);
+        }
 
-  const showToast = useDataStore((s) => s.showToast);
-  const [isExportModalOpen, setIsExportModalOpen] = useState(false);
-
-  // Handle PDF Export
-  const handleOpenExportPdf = () => {
-    if (!reportRef.current) return;
-    setIsExportModalOpen(true);
-  };
-
-  const handleConfirmExportPdf = async (customFileName: string, targetDirectory?: string) => {
-    if (!reportRef.current) return;
-    setIsExporting(true);
-    setExportSuccess(false);
-    try {
-      const result = await exportReportToPdf(reportRef.current, customFileName, targetDirectory);
-      if (result.saved) {
-        setExportSuccess(true);
-        showToast({
-          type: 'success',
-          title: 'PDF 报告导出成功',
-          message: `已保存至: ${result.path || result.fileName}`,
-          path: result.path,
+        const reportSpec = await buildCompiledReportSpec();
+        const res = await exportVectorPdf({
+          reportSpec,
+          targetPath,
+          printPreview,
+          taskId: createTaskId('pdf'),
+          onProgress: (p) => setActiveProgress(p),
         });
-        setTimeout(() => setExportSuccess(false), 3000);
+        pushToast({
+          type: 'success',
+          message: printPreview
+            ? `已编译 ${res.pageCount} 页矢量 PDF 并提交系统打印`
+            : `已导出 ${res.pageCount} 页矢量 PDF：${res.savedPath}`,
+          actionLabel: printPreview ? undefined : '在文件夹中显示',
+          actionPath: printPreview ? undefined : res.savedPath,
+        });
+      } catch (err: unknown) {
+        const appErr = unpackAppError(err);
+        if (appErr.code !== 'CANCELLED') {
+          pushToast({
+            type: 'error',
+            message: `PDF 导出失败：${appErr.message}`,
+            persistent: true,
+          });
+        }
+      } finally {
+        setExporting(false);
+        setActiveProgress(null);
       }
-      setIsExportModalOpen(false);
-    } catch (err: unknown) {
-      showToast({
-        type: 'error',
-        title: 'PDF 导出失败',
-        message: err instanceof Error ? err.message : '生成 PDF 时出现错误',
-      });
-    } finally {
-      setIsExporting(false);
-    }
-  };
+    },
+    [
+      blocks,
+      buildCompiledReportSpec,
+      exporting,
+      lastExportDir,
+      pushToast,
+      setActiveProgress,
+      setLastExportDir,
+    ],
+  );
 
-  if (files.length === 0) {
+  const shortcutHandlers = useMemo(
+    () => ({
+      onPrintReport: () => {
+        void handleExportPdf(true);
+        return true;
+      },
+      hasBlockingModal: () => Boolean(document.querySelector('[data-modal-blocking="true"]')),
+    }),
+    [handleExportPdf],
+  );
+  useGlobalShortcuts(shortcutHandlers);
+
+  if (!activeDataset || !activeSheet) {
     return (
       <EmptyDataState
-        icon={<FileText size={48} strokeWidth={1.2} />}
-        title="暂无数据生成报表"
-        description="请先在「数据源」导入文件，再配置 KPI、图表与结论导出 A4 报告"
+        title="尚未加载报告数据源"
+        description="请先导入本地表格，即可在此编排 A4 多页图文报告并导出可搜索、可复制中文的原生矢量 PDF。"
       />
     );
   }
 
+  const moveBlock = (idx: number, dir: -1 | 1): void => {
+    const nextIdx = idx + dir;
+    if (nextIdx < 0 || nextIdx >= blocks.length) return;
+    setBlocks((prev) => {
+      const copy = [...prev];
+      const item = copy[idx];
+      const swap = copy[nextIdx];
+      if (!item || !swap) return prev;
+      copy[idx] = swap;
+      copy[nextIdx] = item;
+      return copy;
+    });
+  };
+
+  const duplicateBlock = (blk: ReportBlock): void => {
+    const copy: ReportBlock = { ...blk, id: `blk_${Date.now()}_${Math.random().toString(16).slice(2, 6)}` };
+    setBlocks((prev) => [...prev, copy]);
+    setSelectedBlockId(copy.id);
+  };
+
+  const addBlock = (type: ReportBlock['type']): void => {
+    const id = `blk_${Date.now()}_${Math.random().toString(16).slice(2, 6)}`;
+    let next: ReportBlock;
+    if (type === 'header') {
+      next = { id, type: 'header', title: '新章节标题', subtitle: '', showDivider: true };
+    } else if (type === 'kpiRow') {
+      next = {
+        id,
+        type: 'kpiRow',
+        items: [
+          {
+            id: `kpi_${Date.now()}`,
+            label: `${activeSheet.headers[0] ?? '指标'}汇总`,
+            sheetId: activeSheet.sheetId,
+            col: activeSheet.headers[0] ?? '',
+            agg: 'count',
+          },
+        ],
+      };
+    } else if (type === 'chart') {
+      const x = activeSheet.headers[0] ?? '';
+      const y = activeSheet.headers[1] ?? x;
+      next = {
+        id,
+        type: 'chart',
+        title: `${x} × ${y} 趋势`,
+        chartSource: {
+          sheetId: activeSheet.sheetId,
+          queryConfig: {
+            chartType: 'bar',
+            barStackMode: 'grouped',
+            xField: x,
+            series: [{ yField: y, renderAs: 'bar', yAxisIndex: 0, agg: 'sum' }],
+            maxPoints: 30,
+          },
+          paletteTheme: 'business',
+          lightness: 50,
+        },
+        svgContent: '',
+      };
+    } else if (type === 'summaryTable') {
+      next = {
+        id,
+        type: 'summaryTable',
+        title: `${activeSheet.name} 摘要表`,
+        sheetId: activeSheet.sheetId,
+        cols: activeSheet.headers.slice(0, 6),
+        maxRows: 100,
+        valueMode: activeSheet.hasDisplay ? 'excel' : 'raw',
+      };
+    } else if (type === 'markdownNotes') {
+      next = { id, type: 'markdownNotes', title: '分析说明', markdown: '- 请在此输入分析要点' };
+    } else {
+      next = { id, type: 'pageBreak' };
+    }
+    setBlocks((prev) => [...prev, next]);
+    setSelectedBlockId(id);
+  };
+
+  const updateBlock = (id: string, updater: (prev: ReportBlock) => ReportBlock): void => {
+    setBlocks((prev) => prev.map((b) => (b.id === id ? updater(b) : b)));
+  };
+
+  const selectedBlock = blocks.find((b) => b.id === selectedBlockId) ?? null;
+
   return (
-    <div className="flex h-full flex-col overflow-hidden bg-gray-100/70 dark:bg-gray-950/60 text-gray-900 dark:text-gray-100">
-      {/* Top Toolbar */}
-      <div className="no-print flex flex-wrap items-center justify-between gap-3 border-b border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 px-6 py-3 shadow-xs">
-        <div className="flex items-center gap-3">
-          <label className="text-xs font-medium text-gray-500 dark:text-gray-400">
-            报告数据源
-            <select
-              value={activeFileIndex}
-              onChange={(e) => setActiveFile(Number(e.target.value))}
-              className="ml-2 rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 px-2.5 py-1 text-xs font-medium text-gray-700 dark:text-gray-200 outline-none"
-            >
-              {files.map((f, i) => (
-                <option key={i} value={i}>
-                  {f.fileName}
-                </option>
+    <div className="h-full w-full flex overflow-hidden bg-slate-50 dark:bg-[#0b0f19]">
+      {/* Left 360px modular composer */}
+      <aside className="w-[360px] shrink-0 h-full flex flex-col border-r border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0e1524] overflow-hidden no-print">
+        <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between shrink-0">
+          <div className="flex items-center gap-2 font-semibold text-sm">
+            <FileText className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+            <span>A4 报告编排器</span>
+          </div>
+        </div>
+
+        <div className="flex-1 overflow-y-auto p-3.5 space-y-4 text-xs">
+          {/* Page setup */}
+          <div className="space-y-2 pb-3 border-b border-slate-200 dark:border-slate-800">
+            <div className="font-semibold text-slate-700 dark:text-slate-200">页面版式</div>
+            <div className="grid grid-cols-2 gap-1.5">
+              {(
+                [
+                  { v: 'portrait', l: 'A4 纵向' },
+                  { v: 'landscape', l: 'A4 横向' },
+                ] as const
+              ).map((o) => (
+                <button
+                  key={o.v}
+                  type="button"
+                  onClick={() => setOrientation(o.v)}
+                  className={`py-1.5 rounded border font-medium ${
+                    orientation === o.v
+                      ? 'bg-blue-600 text-white border-blue-600'
+                      : 'border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+                  }`}
+                >
+                  {o.l}
+                </button>
               ))}
-            </select>
-          </label>
-
-          {activeFile && activeFile.sheets.length > 1 && (
-            <label className="text-xs font-medium text-gray-500 dark:text-gray-400">
-              工作表
-              <select
-                value={activeSheetIndex}
-                onChange={(e) => setActiveSheet(Number(e.target.value))}
-                className="ml-2 rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 px-2.5 py-1 text-xs font-medium text-gray-700 dark:text-gray-200 outline-none"
-              >
-                {activeFile.sheets.map((s, i) => (
-                  <option key={i} value={i}>
-                    {s.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-        </div>
-
-        {/* Action Buttons */}
-        <div className="flex items-center gap-2.5">
-          <button
-            onClick={printReport}
-            className="flex items-center gap-1.5 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 px-3.5 py-1.5 text-xs font-medium text-gray-700 dark:text-gray-200 shadow-xs transition hover:bg-gray-50 dark:hover:bg-gray-700 active:scale-95"
-          >
-            <Printer size={13} />
-            系统打印 / 另存为 PDF
-          </button>
-
-          <button
-            onClick={handleOpenExportPdf}
-            disabled={isExporting}
-            className="flex items-center gap-1.5 rounded-lg bg-blue-600 px-4 py-1.5 text-xs font-semibold text-white shadow-xs transition hover:bg-blue-700 active:scale-95 disabled:opacity-50"
-          >
-            {isExporting ? (
-              <Loader2 size={13} className="animate-spin" />
-            ) : exportSuccess ? (
-              <CheckCircle2 size={13} className="text-emerald-300" />
-            ) : (
-              <Download size={13} />
-            )}
-            {isExporting ? '正在生成 PDF…' : exportSuccess ? '导出成功' : '导出 PDF 报告'}
-          </button>
-        </div>
-      </div>
-
-      {/* Main Workspace */}
-      <div className="flex flex-1 overflow-hidden">
-        {/* Left Config Sidebar (320px) */}
-        <div className="no-print flex w-80 flex-col overflow-y-auto border-r border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 p-5 space-y-5 text-xs text-gray-600 dark:text-gray-300">
-          <div>
-            <h4 className="flex items-center gap-1.5 font-semibold text-gray-800 dark:text-gray-100">
-              <Sparkles size={14} className="text-blue-500" />
-              报表信息设置
-            </h4>
-            <div className="mt-3 space-y-2.5">
-              <div>
-                <label className="text-[11px] font-medium text-gray-500 dark:text-gray-400">主标题</label>
-                <input
-                  type="text"
-                  value={reportTitle}
-                  onChange={(e) => setReportTitle(e.target.value)}
-                  className="mt-1 w-full rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 px-2.5 py-1.5 text-gray-800 dark:text-gray-100 outline-none focus:border-blue-500"
-                />
-              </div>
-              <div>
-                <label className="text-[11px] font-medium text-gray-500 dark:text-gray-400">副标题</label>
-                <input
-                  type="text"
-                  value={reportSubtitle}
-                  onChange={(e) => setReportSubtitle(e.target.value)}
-                  className="mt-1 w-full rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 px-2.5 py-1.5 text-gray-800 dark:text-gray-100 outline-none focus:border-blue-500"
-                />
-              </div>
-              <div className="grid grid-cols-2 gap-2">
-                <div>
-                  <label className="text-[11px] font-medium text-gray-500 dark:text-gray-400">编制人</label>
-                  <input
-                    type="text"
-                    value={reportAuthor}
-                    onChange={(e) => setReportAuthor(e.target.value)}
-                    className="mt-1 w-full rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 px-2.5 py-1.5 text-gray-800 dark:text-gray-100 outline-none focus:border-blue-500"
-                  />
-                </div>
-                <div>
-                  <label className="text-[11px] font-medium text-gray-500 dark:text-gray-400">报告日期</label>
-                  <input
-                    type="text"
-                    value={reportDate}
-                    onChange={(e) => setReportDate(e.target.value)}
-                    className="mt-1 w-full rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 px-2.5 py-1.5 text-gray-800 dark:text-gray-100 outline-none focus:border-blue-500"
-                  />
-                </div>
-              </div>
             </div>
-          </div>
-
-          <div className="border-t border-gray-100 dark:border-gray-800 pt-4">
-            <h4 className="font-semibold text-gray-800 dark:text-gray-100">核心指标卡片 (KPI)</h4>
-            <div className="mt-3 space-y-2">
-              <div>
-                <label className="text-[11px] font-medium text-gray-500 dark:text-gray-400">指标 1 (求和统计)</label>
-                <select
-                  value={kpiCol1}
-                  onChange={(e) => setKpiCol1(e.target.value)}
-                  className="mt-1 w-full rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 px-2 py-1.5 text-gray-800 dark:text-gray-100 outline-none focus:border-blue-500"
-                >
-                  <option value="">不展示</option>
-                  {currentSheet?.headers.map((h) => (
-                    <option key={h} value={h}>
-                      {h}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="text-[11px] font-medium text-gray-500 dark:text-gray-400">指标 2 (均值统计)</label>
-                <select
-                  value={kpiCol2}
-                  onChange={(e) => setKpiCol2(e.target.value)}
-                  className="mt-1 w-full rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 px-2 py-1.5 text-gray-800 dark:text-gray-100 outline-none focus:border-blue-500"
-                >
-                  <option value="">不展示</option>
-                  {currentSheet?.headers.map((h) => (
-                    <option key={h} value={h}>
-                      {h}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-          </div>
-
-          <div className="border-t border-gray-100 dark:border-gray-800 pt-4">
-            <h4 className="flex items-center gap-1.5 font-semibold text-gray-800 dark:text-gray-100">
-              <BarChart2 size={14} className="text-blue-500" />
-              嵌入图表配置
-            </h4>
-            <div className="mt-3 space-y-2">
-              <div>
-                <label className="text-[11px] font-medium text-gray-500 dark:text-gray-400">图表类型</label>
-                <select
-                  value={chartType}
-                  onChange={(e) => setChartType(e.target.value as ChartType)}
-                  className="mt-1 w-full rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 px-2 py-1.5 text-gray-800 dark:text-gray-100 outline-none focus:border-blue-500"
-                >
-                  <option value="bar">柱状图</option>
-                  <option value="line">折线图</option>
-                  <option value="pie">饼图</option>
-                  <option value="area">面积图</option>
-                </select>
-              </div>
-              <div>
-                <label className="text-[11px] font-medium text-gray-500 dark:text-gray-400">
-                  {chartType === 'pie' ? '分类维度' : 'X 轴维度'}
-                </label>
-                <select
-                  value={chartX}
-                  onChange={(e) => handleChartXChange(e.target.value)}
-                  className="mt-1 w-full rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 px-2 py-1.5 text-gray-800 dark:text-gray-100 outline-none focus:border-blue-500"
-                >
-                  {currentSheet?.headers.map((h) => (
-                    <option key={h} value={h}>
-                      {h}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="text-[11px] font-medium text-gray-500 dark:text-gray-400">Y 轴数值序列</label>
-                <select
-                  value={chartYs[0] || ''}
-                  onChange={(e) => setChartYs([e.target.value])}
-                  className="mt-1 w-full rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 px-2 py-1.5 text-gray-800 dark:text-gray-100 outline-none focus:border-blue-500"
-                >
-                  {currentSheet?.headers
-                    .filter((h) => h !== chartX)
-                    .map((h) => (
-                      <option key={h} value={h}>
-                        {h}
-                      </option>
-                    ))}
-                </select>
-              </div>
-            </div>
-          </div>
-
-          <div className="border-t border-gray-100 dark:border-gray-800 pt-4">
-            <h4 className="flex items-center gap-1.5 font-semibold text-gray-800 dark:text-gray-100">
-              <TableIcon size={14} className="text-blue-500" />
-              表格展示行数
-            </h4>
-            <select
-              value={tableRowCount}
-              onChange={(e) => setTableRowCount(Number(e.target.value))}
-              className="mt-2 w-full rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 px-2 py-1.5 text-gray-800 dark:text-gray-100 outline-none"
-            >
-              <option value={5}>前 5 行数据摘要</option>
-              <option value={10}>前 10 行数据摘要</option>
-              <option value={20}>前 20 行数据摘要</option>
-              <option value={100}>全量数据 (最多 100 行)</option>
-            </select>
-          </div>
-
-          <div className="border-t border-gray-100 dark:border-gray-800 pt-4">
-            <h4 className="font-semibold text-gray-800 dark:text-gray-100">分析结论与说明</h4>
-            <textarea
-              rows={3}
-              value={analysisNotes}
-              onChange={(e) => setAnalysisNotes(e.target.value)}
-              className="mt-2 w-full rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 p-2 text-xs text-gray-800 dark:text-gray-100 outline-none focus:border-blue-500"
+            <input
+              type="text"
+              value={headerText}
+              onChange={(e) => setHeaderText(e.target.value)}
+              placeholder="页眉文案（留空不显示）"
+              className="w-full px-2 py-1.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0b0f19]"
             />
+            <label className="flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={showPageNumbers}
+                onChange={(e) => setShowPageNumbers(e.target.checked)}
+              />
+              <span>页脚显示「第 X 页 / 共 Y 页」</span>
+            </label>
           </div>
-        </div>
 
-        {/* Right Preview Canvas (Scrollable A4 Canvas) */}
-        <div className="flex-1 overflow-y-auto p-8 flex justify-center bg-gray-200/60 dark:bg-gray-950">
-          <div
-            id="report-paper"
-            ref={reportRef}
-            className="w-[794px] min-h-[1123px] bg-white p-12 shadow-lg rounded-sm text-gray-800 flex flex-col justify-between"
-          >
-            <div>
-              {/* Header */}
-              <div className="border-b-2 border-blue-600 pb-5">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold tracking-wider text-blue-600 uppercase">
-                    Tablesmith Business Report
-                  </span>
-                  <span className="text-xs text-gray-400">{reportDate}</span>
-                </div>
-                <h1 className="mt-2 text-2xl font-bold text-gray-900">{reportTitle}</h1>
-                <p className="mt-1 text-xs text-gray-500">{reportSubtitle}</p>
-                <div className="mt-3 flex items-center gap-4 text-xs text-gray-500">
-                  <span>编制：{reportAuthor}</span>
-                  <span>•</span>
-                  <span>工作表：{currentSheet?.name}</span>
-                </div>
-              </div>
+          {/* Add block palette */}
+          <div className="space-y-1.5">
+            <div className="font-semibold text-slate-700 dark:text-slate-200">添加模块</div>
+            <div className="grid grid-cols-3 gap-1.5">
+              {(
+                [
+                  { t: 'header', l: '标题头', i: Heading1 },
+                  { t: 'kpiRow', l: 'KPI 卡片', i: LayoutGrid },
+                  { t: 'chart', l: '矢量图表', i: BarChart3 },
+                  { t: 'summaryTable', l: '摘要表格', i: Table2 },
+                  { t: 'markdownNotes', l: '分析结论', i: FileText },
+                  { t: 'pageBreak', l: '强制分页', i: Scissors },
+                ] as const
+              ).map((btn) => {
+                const Icon = btn.i;
+                return (
+                  <button
+                    key={btn.t}
+                    type="button"
+                    onClick={() => addBlock(btn.t)}
+                    className="flex items-center justify-center gap-1 py-1.5 px-1.5 rounded border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
+                  >
+                    <Icon className="w-3 h-3 text-blue-600 dark:text-blue-400 shrink-0" />
+                    <span>{btn.l}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
 
-              {/* KPI Cards Row */}
-              {kpiStats && (
-                <div className="mt-6 grid grid-cols-3 gap-4">
-                  <div className="rounded-xl border border-gray-100 bg-gray-50/70 p-4">
-                    <p className="text-[11px] font-medium text-gray-400">数据样本总数</p>
-                    <p className="mt-1 text-2xl font-bold text-gray-800">{kpiStats.totalRows} <span className="text-xs font-normal text-gray-400">行</span></p>
+          {/* Block sequence list */}
+          <div className="space-y-1.5">
+            <div className="font-semibold text-slate-700 dark:text-slate-200">
+              模块顺序（{blocks.length} 项）
+            </div>
+            <div className="space-y-1">
+              {blocks.map((blk, idx) => {
+                const selected = blk.id === selectedBlockId;
+                const label =
+                  blk.type === 'header'
+                    ? `标题：${blk.title}`
+                    : blk.type === 'kpiRow'
+                      ? `KPI 指标行 (${blk.items.length} 卡)`
+                      : blk.type === 'chart'
+                        ? `图表：${blk.title}`
+                        : blk.type === 'summaryTable'
+                          ? `摘要表：${blk.title} (前${blk.maxRows}行)`
+                          : blk.type === 'markdownNotes'
+                            ? `结论：${blk.title || 'Markdown 备注'}`
+                            : '── 强制分页符 ──';
+                return (
+                  <div
+                    key={blk.id}
+                    onClick={() => setSelectedBlockId(blk.id)}
+                    className={`flex items-center justify-between gap-1 px-2.5 py-2 rounded-lg border cursor-pointer ${
+                      selected
+                        ? 'border-blue-500 bg-blue-50/70 dark:bg-blue-950/40'
+                        : 'border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/60'
+                    }`}
+                  >
+                    <span className="truncate font-medium">{label}</span>
+                    <div className="flex items-center gap-0.5 shrink-0">
+                      <button
+                        type="button"
+                        aria-label="上移模块"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          moveBlock(idx, -1);
+                        }}
+                        className="p-0.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                      >
+                        <ArrowUp className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label="下移模块"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          moveBlock(idx, 1);
+                        }}
+                        className="p-0.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                      >
+                        <ArrowDown className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label="复制模块"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          duplicateBlock(blk);
+                        }}
+                        className="p-0.5 text-slate-400 hover:text-blue-600"
+                      >
+                        <Copy className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label="删除模块"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setBlocks((prev) => prev.filter((x) => x.id !== blk.id));
+                        }}
+                        className="p-0.5 text-slate-400 hover:text-rose-500"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
                   </div>
-                  {kpiStats.stat1 && (
-                    <div className="rounded-xl border border-blue-100 bg-blue-50/50 p-4">
-                      <p className="text-[11px] font-medium text-blue-500">{kpiCol1} (总和)</p>
-                      <p className={`mt-1 font-bold text-blue-700 tabular-nums break-all ${kpiValueSize(kpiStats.stat1.sum)}`}>
-                        {formatKpi(kpiStats.stat1.sum)}
-                      </p>
-                    </div>
-                  )}
-                  {kpiStats.stat2 && (
-                    <div className="rounded-xl border border-emerald-100 bg-emerald-50/50 p-4">
-                      <p className="text-[11px] font-medium text-emerald-600">{kpiCol2} (平均值)</p>
-                      <p className={`mt-1 font-bold text-emerald-700 tabular-nums break-all ${kpiValueSize(kpiStats.stat2.avg)}`}>
-                        {formatKpi(kpiStats.stat2.avg)}
-                      </p>
-                    </div>
-                  )}
-                </div>
-              )}
+                );
+              })}
+            </div>
+          </div>
 
-              {/* Embedded Chart */}
-              {chartOption && (
-                <div className="mt-8 rounded-xl border border-gray-200 bg-white p-4">
-                  <div className="h-64 w-full">
-                    <ReactECharts
-                      option={chartOption}
-                      style={{ height: '100%', width: '100%' }}
-                      opts={{ renderer: 'canvas' }}
-                      notMerge
+          {/* Selected block inline editor */}
+          {selectedBlock && selectedBlock.type !== 'pageBreak' && (
+            <div className="p-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#111827] space-y-2.5">
+              <div className="font-semibold text-slate-700 dark:text-slate-200">编辑选中模块</div>
+              {selectedBlock.type === 'header' && (
+                <>
+                  <input
+                    type="text"
+                    value={selectedBlock.title}
+                    onChange={(e) =>
+                      updateBlock(selectedBlock.id, (p) =>
+                        p.type === 'header' ? { ...p, title: e.target.value } : p,
+                      )
+                    }
+                    placeholder="主标题"
+                    className="w-full px-2 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0b0f19]"
+                  />
+                  <input
+                    type="text"
+                    value={selectedBlock.subtitle ?? ''}
+                    onChange={(e) =>
+                      updateBlock(selectedBlock.id, (p) =>
+                        p.type === 'header' ? { ...p, subtitle: e.target.value } : p,
+                      )
+                    }
+                    placeholder="副标题"
+                    className="w-full px-2 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0b0f19]"
+                  />
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <input
+                      type="text"
+                      value={selectedBlock.author ?? ''}
+                      onChange={(e) =>
+                        updateBlock(selectedBlock.id, (p) =>
+                          p.type === 'header' ? { ...p, author: e.target.value } : p,
+                        )
+                      }
+                      placeholder="作者"
+                      className="px-2 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0b0f19]"
+                    />
+                    <input
+                      type="text"
+                      value={selectedBlock.date ?? ''}
+                      onChange={(e) =>
+                        updateBlock(selectedBlock.id, (p) =>
+                          p.type === 'header' ? { ...p, date: e.target.value } : p,
+                        )
+                      }
+                      placeholder="日期"
+                      className="px-2 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0b0f19]"
                     />
                   </div>
-                </div>
+                </>
               )}
 
-              {/* Executive Summary Table */}
-              {currentSheet && (
-                <div className="mt-8">
-                  <div className="mb-2.5 flex items-center justify-between">
-                    <h3 className="text-xs font-semibold text-gray-700">数据报表摘要 (前 {Math.min(tableRowCount, currentSheet.rows.length)} 行)</h3>
-                    <span className="text-[11px] text-gray-400">总计 {currentSheet.rows.length} 行数据</span>
-                  </div>
-                  <div className="overflow-x-auto rounded-lg border border-gray-200">
-                    <table className="w-full text-left text-xs">
-                      <thead className="bg-gray-50 text-gray-600 border-b border-gray-200">
-                        <tr>
-                          {currentSheet.headers.map((h) => (
-                            <th key={h} className="px-3 py-2 font-medium">
-                              {h}
-                            </th>
-                          ))}
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-gray-100 bg-white text-gray-700">
-                        {currentSheet.rows.slice(0, tableRowCount).map((row, rIdx) => (
-                          <tr key={rIdx} className="hover:bg-gray-50/50">
-                            {row.map((cell, cIdx) => (
-                              <td key={cIdx} className="px-3 py-1.5 whitespace-nowrap">
-                                {currentSheet.display?.[rIdx]?.[cIdx] || cell}
-                              </td>
-                            ))}
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
+              {selectedBlock.type === 'markdownNotes' && (
+                <>
+                  <input
+                    type="text"
+                    value={selectedBlock.title ?? ''}
+                    onChange={(e) =>
+                      updateBlock(selectedBlock.id, (p) =>
+                        p.type === 'markdownNotes' ? { ...p, title: e.target.value } : p,
+                      )
+                    }
+                    placeholder="小节标题"
+                    className="w-full px-2 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0b0f19]"
+                  />
+                  <textarea
+                    rows={5}
+                    value={selectedBlock.markdown}
+                    onChange={(e) =>
+                      updateBlock(selectedBlock.id, (p) =>
+                        p.type === 'markdownNotes' ? { ...p, markdown: e.target.value } : p,
+                      )
+                    }
+                    placeholder="支持 # 标题、**粗体**、*斜体*、- 列表与换行"
+                    className="w-full px-2 py-1.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0b0f19] font-mono text-xs"
+                  />
+                </>
               )}
 
-              {/* Notes / Conclusion */}
-              {analysisNotes && (
-                <div className="mt-8 rounded-lg bg-gray-50 p-4 border-l-4 border-blue-500 text-xs leading-relaxed text-gray-600">
-                  <p className="font-semibold text-gray-800 mb-1">分析总结与行动建议：</p>
-                  <p className="whitespace-pre-line">{analysisNotes}</p>
-                </div>
+              {selectedBlock.type === 'summaryTable' && (
+                <>
+                  <input
+                    type="text"
+                    value={selectedBlock.title}
+                    onChange={(e) =>
+                      updateBlock(selectedBlock.id, (p) =>
+                        p.type === 'summaryTable' ? { ...p, title: e.target.value } : p,
+                      )
+                    }
+                    placeholder="表格标题"
+                    className="w-full px-2 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0b0f19]"
+                  />
+                  <div className="flex items-center justify-between gap-2">
+                    <span>导出行数上限 (1~500)</span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={500}
+                      value={selectedBlock.maxRows}
+                      onChange={(e) =>
+                        updateBlock(selectedBlock.id, (p) =>
+                          p.type === 'summaryTable'
+                            ? { ...p, maxRows: Math.max(1, Math.min(500, Number(e.target.value) || 50)) }
+                            : p,
+                        )
+                      }
+                      className="w-24 px-2 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0b0f19]"
+                    />
+                  </div>
+                </>
+              )}
+
+              {selectedBlock.type === 'chart' && (
+                <input
+                  type="text"
+                  value={selectedBlock.title}
+                  onChange={(e) =>
+                    updateBlock(selectedBlock.id, (p) =>
+                      p.type === 'chart' ? { ...p, title: e.target.value } : p,
+                    )
+                  }
+                  placeholder="图表标题"
+                  className="w-full px-2 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0b0f19]"
+                />
               )}
             </div>
+          )}
+        </div>
+      </aside>
 
-            {/* Footer */}
-            <div className="mt-12 border-t border-gray-100 pt-3 flex items-center justify-between text-[11px] text-gray-400">
-              <span>生成工具: Tablesmith</span>
-              <span>第 1 页 / 共 1 页</span>
-            </div>
+      {/* Right A4 preview canvas */}
+      <div className="flex-1 min-w-0 flex flex-col overflow-hidden">
+        <header className="h-12 px-5 flex items-center justify-between border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0e1524] shrink-0 no-print">
+          <div className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
+            <Layers className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+            <span>
+              嵌入式矢量排版引擎预览（{orientation === 'portrait' ? 'A4 纵向 210×297mm' : 'A4 横向 297×210mm'}）
+            </span>
           </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={exporting}
+              onClick={() => void handleExportPdf(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 whitespace-nowrap"
+            >
+              <Printer className="w-3.5 h-3.5" />
+              打印 (Ctrl+P)
+            </button>
+            <button
+              type="button"
+              disabled={exporting}
+              onClick={() => void handleExportPdf(false)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-medium bg-blue-600 hover:bg-blue-700 text-white disabled:opacity-40 whitespace-nowrap"
+            >
+              {exporting ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Download className="w-3.5 h-3.5" />
+              )}
+              导出矢量 PDF
+            </button>
+          </div>
+        </header>
+
+        <div className="flex-1 overflow-y-auto p-6 bg-slate-200/75 dark:bg-[#0b0f19] flex justify-center">
+          <article
+            id="report-paper"
+            className={`bg-white text-slate-900 shadow-xl border border-slate-300 dark:border-slate-700 p-10 space-y-6 h-fit ${
+              orientation === 'portrait' ? 'w-[794px] min-h-[1123px]' : 'w-[1040px] min-h-[736px]'
+            }`}
+          >
+            {headerText.trim() && (
+              <div className="pb-2 border-b border-slate-200 flex items-center justify-between text-[11px] text-slate-400">
+                <span>{headerText}</span>
+                <span>{new Date().toISOString().slice(0, 10)}</span>
+              </div>
+            )}
+
+            {blocks.map((blk) => {
+              if (blk.type === 'header') {
+                return (
+                  <div key={blk.id} className="space-y-1.5">
+                    <h1 className="text-2xl font-bold text-slate-900 tracking-tight">
+                      {blk.title}
+                    </h1>
+                    {blk.subtitle && <p className="text-sm text-slate-600">{blk.subtitle}</p>}
+                    {(blk.author || blk.department || blk.date) && (
+                      <div className="flex items-center gap-4 text-xs text-slate-500 pt-1">
+                        {blk.author && <span>作者：{blk.author}</span>}
+                        {blk.department && <span>部门：{blk.department}</span>}
+                        {blk.date && <span>日期：{blk.date}</span>}
+                      </div>
+                    )}
+                    {blk.showDivider && <hr className="border-slate-200 mt-3" />}
+                  </div>
+                );
+              }
+
+              if (blk.type === 'kpiRow') {
+                return (
+                  <div
+                    key={blk.id}
+                    className="grid grid-cols-2 sm:grid-cols-3 gap-3"
+                  >
+                    {blk.items.map((item) => {
+                      const res = kpiResults[item.id];
+                      return (
+                        <div
+                          key={item.id}
+                          className="rounded-lg border border-slate-200 bg-slate-50 px-4 py-3"
+                        >
+                          <div className="text-xs text-slate-500">{item.label}</div>
+                          <div className="mt-1 text-xl font-bold text-slate-900 tabular-nums">
+                            {res ? res.display : '…'}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                );
+              }
+
+              if (blk.type === 'chart') {
+                return (
+                  <ReportChartPreview
+                    key={blk.id}
+                    title={blk.title}
+                    source={blk.chartSource}
+                    onPayloadReady={(p) => chartPayloadCacheRef.current.set(blk.id, p)}
+                  />
+                );
+              }
+
+              if (blk.type === 'summaryTable') {
+                return (
+                  <ReportSummaryTablePreview
+                    key={blk.id}
+                    title={blk.title}
+                    sheetMeta={sheetById.get(blk.sheetId)}
+                    sheetId={blk.sheetId}
+                    useWorkingSteps={blk.useWorkingSteps}
+                    cols={blk.cols}
+                    maxRows={blk.maxRows}
+                    valueMode={blk.valueMode}
+                  />
+                );
+              }
+
+              if (blk.type === 'markdownNotes') {
+                const nodes = parseSafeMarkdown(blk.markdown);
+                return (
+                  <div key={blk.id} className="space-y-2 text-sm leading-relaxed text-slate-800">
+                    {blk.title && <h3 className="text-sm font-semibold text-slate-900">{blk.title}</h3>}
+                    {nodes.map((node, ni) => {
+                      if (node.kind === 'heading') {
+                        const cls =
+                          node.level === 1
+                            ? 'text-base font-bold text-slate-900'
+                            : node.level === 2
+                              ? 'text-sm font-semibold text-slate-900'
+                              : 'text-xs font-semibold text-slate-800';
+                        return (
+                          <div key={ni} className={cls}>
+                            {renderInlineSpans(node.spans)}
+                          </div>
+                        );
+                      }
+                      if (node.kind === 'ul') {
+                        return (
+                          <ul key={ni} className="list-disc pl-5 space-y-1 text-xs">
+                            {node.items.map((spans, ii) => (
+                              <li key={ii}>{renderInlineSpans(spans)}</li>
+                            ))}
+                          </ul>
+                        );
+                      }
+                      if (node.kind === 'ol') {
+                        return (
+                          <ol key={ni} className="list-decimal pl-5 space-y-1 text-xs">
+                            {node.items.map((spans, ii) => (
+                              <li key={ii}>{renderInlineSpans(spans)}</li>
+                            ))}
+                          </ol>
+                        );
+                      }
+                      return (
+                        <p key={ni} className="text-xs whitespace-pre-line">
+                          {renderInlineSpans(node.spans)}
+                        </p>
+                      );
+                    })}
+                  </div>
+                );
+              }
+
+              return (
+                <div
+                  key={blk.id}
+                  className="py-2 flex items-center gap-2 text-[11px] text-slate-400"
+                >
+                  <div className="flex-1 border-t border-dashed border-slate-300" />
+                  <span>分页符（PDF 导出在此处换页）</span>
+                  <div className="flex-1 border-t border-dashed border-slate-300" />
+                </div>
+              );
+            })}
+
+            {showPageNumbers && (
+              <div className="pt-4 border-t border-slate-200 text-center text-[11px] text-slate-400">
+                第 1 页 / 导出 PDF 时由矢量排版引擎自动计算总页数
+              </div>
+            )}
+          </article>
         </div>
       </div>
-
-      {/* PDF Export Customization Modal */}
-      <ExportModal
-        isOpen={isExportModalOpen}
-        title="导出 A4 PDF 商业报告"
-        defaultFileName={reportTitle ? `${reportTitle}_分析报告` : 'Tablesmith_商业报告'}
-        format="pdf"
-        isExporting={isExporting}
-        onClose={() => setIsExportModalOpen(false)}
-        onConfirm={handleConfirmExportPdf}
-      />
     </div>
   );
 };

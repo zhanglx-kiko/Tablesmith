@@ -1,165 +1,336 @@
 # 表匠（Tablesmith）软件设计说明书（SDD）
 
-| 文档属性 | 说明 |
+| 文档属性 | 工程规格内容 |
 | :--- | :--- |
-| 产品名称 | 表匠（Tablesmith） |
-| 规格版本 | **V1.0 正式产品全量架构与工程设计基线**（Single Source of Truth） |
-| 核心技术栈 | Tauri 2.0（Rust 2021）+ 嵌入式 DuckDB + 嵌入式 Typst 矢量排版内核 + React 19 + TypeScript 5（Strict）+ Zustand 5 + AG Grid 33 Community + Apache ECharts 5 + Tailwind CSS 3 |
-| 适用对象 | 前端/Rust 研发工程师、系统架构师、安全审计人员、测试自动化工程师、AI 实施代理 |
-| 配套文档 | 产品需求、业务口径、性能与安全指标见 [`SRS.md`](SRS.md)；运行构建指南见 [`../README.md`](../README.md) |
+| 产品名称 | 表匠（`Tablesmith`，应用唯一标识符 `com.zhanglx.tablesmith`） |
+| 软件版本 | `V1.0.0`（首发正式版全量架构与工程设计基线，Single Source of Truth） |
+| 架构模式 | Tauri 2 原生桌面壳层 + Rust 受信任分析内核 + 嵌入式 DuckDB 三通道列式存储 + 嵌入式 Typst 矢量排版器 + React 19 薄表现层 |
+| 目标平台 | Windows 10/11 `x86_64`（WebView2）、macOS 10.15+ `universal-apple-darwin`（WebKit） |
+| 目标读者 | Rust 后端工程师、前端研发工程师、系统架构师、安全评审工程师、QA 自动化工程师、AI 研发代理 |
+| 配套需求基线 | 业务规则、功能边界、性能 SLA 与安全合规指标见 [`SRS.md`](SRS.md)；本地运行指引见 [`../README.md`](../README.md) |
 
 ---
 
-## 1. 总体架构、目录结构与分层边界
+## 1. 总体架构、目录拓扑与全量组件版本锁定清单
 
-### 1.1 四层单向依赖总体架构
+### 1.1 四层单向依赖总体架构与进程线程模型
 
-表匠采用 **“薄 UI 表现层 + Rust 本地分析引擎核心层”** 桌面架构：WebView 前端仅负责视图渲染、交互反馈、可视块展示与轻量 UI 状态；所有磁盘安全校验、百万行存储索引、查询排序筛选、数据体检、安全表达式编译求值、多值透视下钻、百万行对比关联、多格式流式导出与多页矢量 PDF 编译均在受信任的 Rust 内核中执行。
+表匠采用 **“薄前端渲染交互 + 重后端本地列式计算”** 四层单向依赖架构。WebView 渲染进程严格限制为非受信表现层，仅持有轻量工作区元数据、当前可视窗口的 `200` 行分页数据块（上限缓存 `25` 块）与局部表单状态；所有磁盘文件访问、安全门禁校验、百万行存储索引、向量化排序筛选、11 类数据体检、白名单 AST 表达式编译求值、多值透视下钻、百万行跨表对比关联、6 种结构化格式流式写出以及多页矢量 PDF 编译均在受信任的 Rust 原生进程内完成。
 
 ```mermaid
 flowchart TD
-    subgraph L1["表现层 — React 19 + Tailwind CSS (WebView 非受信环境)"]
-        Shell["App / Sidebar / GlobalToast / ExportModal"]
-        V1["DataSourceView (AG Grid 无限虚拟分页 + 搜索 + 选区复制 + 体检 + 受控纠错)"]
-        V2["ConvertView (5格式双向互转 + SQL单向导出 + 多Sheet打包)"]
-        V3["ChartView (ECharts 5 6类交互图 + 双轴组合 + SVG/PNG)"]
-        V4["ProcessView (清洗 + AST表达式 + 多值透视下钻 + 对比/JOIN + Recipe)"]
-        V5["ReportView (6类模块化A4画布 + 多页矢量PDF + 原生打印)"]
+    subgraph L1["L1 表现层 — React 19.3 + Tailwind CSS 3.4 (WebView 非受信渲染进程)"]
+        Shell["AppShell / Sidebar / SheetTabs / StatusBar / GlobalToast / ShortcutRouter"]
+        V1["DataSourceView (AG Grid 33.3 infinite 虚拟表 + 搜索条 + 框选复制 + 体检抽屉 + 纠错审计抽屉)"]
+        V2["ConvertView (5格式双向互转 + SQL建表导出 + 多工作表打包 .xlsx)"]
+        V3["ChartView (ECharts 5.6 6大图型 + 双轴组合 + 8套色板 + 3px光晕标签 + SVG/2xPNG)"]
+        V4["ProcessView (清洗/脱敏/复合筛选/AST表达式/四象限多值透视下钻/对比JOIN/Recipe流水线)"]
+        V5["ReportView (6类模块编排面板 + A4纵横向实时预览 + 矢量PDF导出 + 原生打印)"]
     end
 
-    subgraph L2["前端状态与适配层 — Zustand + Typed IPC"]
-        Store["useDataStore (仅存轻量元数据 / 激活索引 / 主题 / 缩放 / Toast)"]
-        IpcClient["Typed IPC Client (强类型 invoke + taskId 取消协议 + AppError 解包)"]
-        Fallback["SheetJS Worker 读取器 (仅用于 ods、异常二进制 xlsb 及 xls/xlsb 公式补充)"]
+    subgraph L2["L2 前端状态与通信适配层 — TypeScript 5.9 Strict"]
+        Store["useDataStore (Zustand 5.0: 元数据 / 激活索引 / 外观主题 / 缩放密度 / Toast)"]
+        Ipc["Typed IPC Client (强类型 invoke + Channel<TaskProgressPayload> 进度流 + AppError 解包)"]
+        Worker["Spreadsheet Fallback Worker (SheetJS 0.20.3 沙箱: 仅处理异常二进制容器兜底与 xls/xlsb 稀疏公式提取)"]
     end
 
-    subgraph L3["受信任核心引擎层 — Rust (src-tauri/src/)"]
-        Cmd["commands/ (IPC 路由 / 参数与路径校验 / TaskRegistry 中断控制)"]
-        Ingest["import/ (calamine / xlsx格式与公式 / 编码识别 / 保真文本解析 / 规整器)"]
-        Engine["engine/ (DuckDB 写串行+读并发连接池 / 三通道保真表 / 参数化查询)"]
-        Ops["ops/ (11类体检 / AST表达式编译器 / 清洗 / 多值透视下钻 / 对比与4类JOIN)"]
-        Export["export/ (XLSX多表/CSV/JSON/XML/YAML/SQL流式写出 + 嵌入式Typst矢量PDF)"]
+    subgraph L3["L3 受信任核心引擎层 — Rust (Tokio 多线程运行时 + DuckDB 向量化线程池)"]
+        Cmd["commands/ (43 个强类型 IPC 入口 / 参数与目录白名单守卫 / TaskRegistry 取消协调器)"]
+        Ingest["import/ (15格式+剪贴板保真解析 / ZIP解压限流 / ECMA-376数字格式器 / 表头与多块规整器)"]
+        Engine["engine/ (DuckDB 1.2 单写多读连接池 / 三通道保真表 / 参数化分页检索 / Kahan FSUM 汇总)"]
+        Ops["ops/ (11类向量化体检 / 27函数AST编译器 / 清洗脱敏 / 多值透视与下钻 / 基准对比与4类JOIN)"]
+        Export["export/ (rust_xlsxwriter 常量内存写出 / CSV/JSON/XML/YAML/SQL 流式器 / 沙箱 Typst 0.15 矢量PDF)"]
+        Diag["logging & security (PathBuf 符号链接规范化 / 防覆盖递增 / 5MB×3 本地脱敏滚动日志)"]
     end
 
-    subgraph L4["本地操作系统与持久化层"]
-        DiskDB["$APPDATA/com.zhanglx.tablesmith/ (workspace.duckdb + tmp/溢写目录)"]
-        OSFS["受限作用域本地文件系统 (只读源文件路径 + 用户确认导出目录)"]
+    subgraph L4["L4 本地操作系统与持久化层 (100% 离线零外联)"]
+        AppDir["$APPDATA/com.zhanglx.tablesmith/ (workspace.duckdb + tmp/ 外部溢写 + logs/ 脱敏日志)"]
+        UserFS["系统受控文件域 (共享只读输入源 + 原生对话框授权导出目录白名单)"]
     end
 
     L1 --> Store
-    L1 --> IpcClient
-    L2 --> Fallback
-    IpcClient <-->|"Tauri 2 IPC (camelCase JSON / Binary Response)"| Cmd
+    L1 --> Ipc
+    L2 --> Worker
+    Ipc <-->|"Tauri 2 IPC (JSON / Uint8Array Binary / Channel Stream)"| Cmd
     Cmd --> Ingest
     Cmd --> Engine
     Cmd --> Ops
     Cmd --> Export
+    Cmd --> Diag
     Ingest --> Engine
     Ops --> Engine
     Export --> Engine
-    Engine <--> DiskDB
-    Ingest -->|"只读"| OSFS
-    Export -->|"防覆盖写入"| OSFS
+    Engine <--> AppDir
+    Ingest -->|"只读共享句柄"| UserFS
+    Export -->|"临时文件+原子重命名防覆盖"| UserFS
 ```
 
-### 1.2 源码目录与职责边界
+**运行时线程分工**：
+1. **原生主线程（Main Window Thread）**：仅负责操作系统窗口事件循环、原生菜单/文件对话框调度与 WebView 宿主桥接，严禁执行任何文件 I/O 或数据库查询。
+2. **Tokio 异步任务池（`tokio::runtime`）**：接收前端异步 `invoke` 请求，通过 `tokio::task::spawn_blocking` 将 CPU/磁盘密集型解析、查询与排版任务投递至受控阻塞工作线程，同时通过 `tauri::ipc::Channel` 向前端实时推送阶段与行数进度。
+3. **DuckDB 内部向量化线程池**：限制线程数为 `clamp(逻辑核数, 2, 8)`，对百万行扫描、分组聚合与连接运算执行 SIMD 列式并行加速。
+4. **前端受限 Web Worker（`spreadsheetFallback.worker.ts`）**：按需懒启动，仅当遇到极少数非标准 `.ods` 或需提取 BIFF `.xls`/`.xlsb` 稀疏公式时在独立线程运行，用毕空闲 `30 秒` 自动销毁释放内存。
+
+---
+
+### 1.2 全量源码目录拓扑与模块职责矩阵
 
 ```text
-tablesmith/
-├── docs/
-│   ├── SRS.md                       # V1.0 全量产品需求规格说明书
-│   └── SDD.md                       # V1.0 全量软件设计说明书
-├── src/                             # 前端表现层与适配层（TypeScript Strict，零 any）
-│   ├── components/                  # 通用与领域 UI 组件（DataTable、ChartPanel、Sidebar 等）
-│   ├── hooks/                       # 跨视图业务 Hook（useFileImport、useTaskCancel、useShortcuts）
-│   ├── ipc/                         # 强类型 Tauri invoke 封装、错误解包与任务取消协议
-│   ├── services/
-│   │   ├── import/                  # RawWorkbook 契约与 SheetJS 兜底 Worker（ods / 公式补读）
-│   │   ├── chartService.ts          # ECharts Option 构建、调色板、WCAG 光晕标签与 SVG/PNG 导出
-│   │   └── reportCanvasService.ts   # 报表块画布编排、Markdown 预览与 ReportDocumentSpec 序列化
-│   ├── store/
-│   │   └── useDataStore.ts          # Zustand 全局元数据、主题、缩放、值模式与 Toast 状态
-│   ├── types/                       # 与 Rust serde 一一对应的强类型跨端契约
-│   └── views/                       # 5 大页面路由视图（DataSource / Convert / Chart / Process / Report）
-└── src-tauri/                       # 受信任 Rust 后端核心
-    ├── capabilities/default.json    # Tauri 2 最小权限声明
-    ├── resources/fonts/             # 内置 SIL OFL-1.1 开源中文字体子集
-    └── src/
-        ├── main.rs / lib.rs         # 应用入口、DuckDB 初始化、状态注入与命令注册
-        ├── error.rs                 # 统一 AppError 枚举与结构化 JSON 序列化
-        ├── tasks.rs                 # TaskRegistry、CancellationToken 与 InterruptHandle 生命周期管理
-        ├── security.rs              # 路径规范化、扩展名白名单、文件名清洗、防覆盖递增
-        ├── commands/                # 按域拆分的 Tauri IPC 入口与入参校验
-        ├── import/                  # 15格式保真读取器（Excel/CSV/TSV/JSON/YAML/XML/XSD 及伪HTML .xls）与规整器
-        ├── engine/                  # DuckDB 连接治理、DDL 迁移、三通道表写入、参数化分页/搜索/复制
-        ├── ops/                     # 体检、AST 表达式编译器、清洗算子、多值透视下钻、对比/JOIN/Union
-        └── export/                  # 6 种格式流式写出器与嵌入式 Typst 多页矢量 PDF 编译器
+disktopApp/
+├── .github/workflows/
+│   ├── ci.yml                              # Push/PR 类型检查、单测、Clippy、版本一致性与 Gitleaks 门禁
+│   └── release.yml                         # Windows (NSIS/MSI/便携包) 与 macOS (Universal DMG) 矩阵构建发布
+├── tools/
+│   ├── lib/desktop-app.cjs                 # 真实桌面二进制启动器、隔离 WebView2 目录与进程回收封装
+│   ├── verify-ui.cjs                       # tablesmith-verify 全局命令入口：5 大 P0 场景像素级截图自检
+│   └── verify-*-e2e.cjs                    # 导入/难点语料/格式公式/体检/步骤/透视下钻/对比/人体工学 E2E 套件
+└── tablesmith/
+    ├── docs/
+    │   ├── SRS.md                          # V1.0.0 全量软件需求规格说明书
+    │   └── SDD.md                          # V1.0.0 全量软件设计说明书
+    ├── sample-data/                        # 100% 合成脱敏样例、edge-cases/ 边界集与 import-corpus/ 23 份难点语料
+    ├── scripts/                            # check-raw-value-guard.py 变异测试及桌面 Excel COM 真值快照生成脚本
+    ├── src/                                # 前端工程（TypeScript 5.9 Strict，零 any，同目录附 *.test.ts 单测）
+    │   ├── main.tsx                        # React 19 根挂载入口与全局样式引入
+    │   ├── App.tsx                         # 桌面四区壳层、路由容器、全局拖放遮罩与快捷键挂载
+    │   ├── index.css                       # Tailwind 入口、明暗 CSS Tokens 与 AG Grid 33 深度变量覆盖
+    │   ├── types/
+    │   │   ├── domain.ts                   # 工作区、数据源、工作表、分页、统计与偏好类型
+    │   │   ├── ipc.ts                      # 43 个 IPC 命令请求/响应、进度流与 AppError 契约
+    │   │   ├── process.ts                  # 14 类 RecipeStep、体检、多值透视、下钻、对比与 JOIN 契约
+    │   │   └── report.ts                   # 图表查询配置、8 套色板枚举与 6 类报表模块规格契约
+    │   ├── ipc/
+    │   │   ├── client.ts                   # 强类型 invoke 封装、二进制传输与结构化错误解包
+    │   │   └── progress.ts                 # Channel<TaskProgressPayload> 进度订阅与 taskId 生成器
+    │   ├── store/
+    │   │   └── useDataStore.ts             # Zustand 全局轻量元数据、激活索引、外观主题、缩放与 Toast
+    │   ├── hooks/
+    │   │   ├── useWorkspaceInit.ts         # 启动恢复工作区快照与系统深浅色联动监听
+    │   │   ├── useFileImport.ts            # 对话框/原生拖放/剪贴板三入口统一导入编排与取消控制
+    │   │   ├── useCancelableTask.ts        # 组件卸载与视图切换自动触发 cancel_task 的生命周期 Hook
+    │   │   └── useGlobalShortcuts.ts       # 全站快捷键焦点仲裁分发器（严格遵循 SRS §4.4）
+    │   ├── services/
+    │   │   ├── fallback/
+    │   │   │   ├── spreadsheetFallback.worker.ts # SheetJS 0.20.3 隔离解析与 50,000 行分片发送器
+    │   │   │   └── fallbackClient.ts       # Worker 懒加载、取消中断与空闲自动回收管理
+    │   │   ├── chartOptionBuilder.ts       # ECharts 6 大图型 Option 纯函数构造、8 套色板与 3px 光晕计算
+    │   │   ├── svgChartExporter.ts         # 离屏 SVG 渲染提取与即时 dispose 零泄漏封装
+    │   │   └── markdownSanitizer.ts        # 报告预览受限安全 Markdown 词法解析器（零 HTML 注入）
+    │   ├── components/
+    │   │   ├── layout/                     # Sidebar、TopContextBar、BottomStatusBar、GlobalToast
+    │   │   ├── grid/                       # VirtualDataGrid、FormulaBar、FloatingSearchBar、ColumnFilterPopover
+    │   │   ├── drawers/                    # HealthCheckDrawer、CellEditAuditDrawer、PivotDrillModal
+    │   │   ├── modals/                     # ExportModal、ConfirmDialog、RecentHistoryModal
+    │   │   └── common/                     # TaskProgressBanner、EmptyDataState、SegmentedControl、FileTypeIcon
+    │   └── views/
+    │       ├── DataSourceView.tsx          # `/` 数据源虚拟看表、搜索、选区复制、体检与受控纠错视图
+    │       ├── ConvertView.tsx             # `/convert` 5 格式互转、SQL 建表导出与多表打包视图
+    │       ├── ChartView.tsx               # `/chart` 交互图表探索、双轴配置与高清 PNG/SVG 导出视图
+    │       ├── ProcessView.tsx             # `/process` 清洗、筛选、AST 公式、多值透视、对比关联与 Recipe 视图
+    │       └── ReportView.tsx              # `/report` 6 类模块编排、A4 分页预览与矢量 PDF 导出视图
+    └── src-tauri/                          # Rust 受信任后端核心
+        ├── Cargo.toml                      # 锁定版本与最小编译特性声明
+        ├── tauri.conf.json                 # 窗口规格、严格 CSP 与多平台打包配置
+        ├── capabilities/
+        │   └── default.json                # Tauri 2 最小权限声明（禁 fs:allow-all 与任意命令执行）
+        ├── resources/
+        │   └── fonts/                      # 离线内嵌 Noto Sans CJK SC Regular/Bold 子集 (SIL OFL-1.1)
+        └── src/
+            ├── main.rs                     # Windows GUI 子系统入口 (#![windows_subsystem = "windows"])
+            ├── lib.rs                      # 状态装配、日志初始化、DuckDB 启动自检与 43 个命令注册
+            ├── error.rs                    # AppError / AppErrorCode 统一错误模型与 serde 序列化
+            ├── logging.rs                  # 5MB × 3 本地环形脱敏诊断日志器（严禁输出业务行数据）
+            ├── security.rs                 # 路径 canonicalize + symlink_metadata 防逃逸、防覆盖递增
+            ├── tasks.rs                    # TaskRegistry、CancellationToken、InterruptHandle 与预取消表
+            ├── commands/                   # 按 7 大功能域拆分的 IPC 入参校验与路由层
+            │   ├── workspace.rs            # 工作区初始化、切换、移除数据源与空间整理
+            │   ├── import.rs               # 文件导入、剪贴板导入、分片兜底入库与稀疏公式补写
+            │   ├── query.rs                # 虚拟分页、列去重值、表内搜索与选区 TSV 复制快算
+            │   ├── health_edit.rs          # 11 类只读体检与受控编辑覆写五命令
+            │   ├── process.rs              # AST 预览、单步执行、Recipe 读写重放、透视下钻与转存工作表
+            │   ├── compare_chart.rs        # 基准/对比差异、4 类 JOIN/Union、图表聚合与 KPI 指标查询
+            │   └── export.rs               # 原生目录授权、6 格式流式导出、矢量 PDF 导出/打印与目录定位
+            ├── import/                     # 多源保真解析子系统
+            │   ├── detector.rs             # 扩展名白名单、魔数嗅探、加密头识别与 5 级编码探测
+            │   ├── bounded_io.rs           # 文件大小门禁、Windows 共享只读打开与 ZIP 解压比限流读取器
+            │   ├── excel.rs                # calamine 网格读取 + OOXML 样式/公式/calcPr + quick-xml 容错 HTML 表解析
+            │   ├── numfmt.rs               # ECMA-376 四段式数字格式与中文内置日期格式渲染引擎
+            │   ├── delimited.rs            # CSV/TSV/剪贴板流式解析（sep=、混合换行、="001" 保护）
+            │   ├── json_stream.rs          # 保真数字字面量与键序的流式 JSON/JSONL 解析器（512 层上限）
+            │   ├── yaml_safe.rs            # saphyr-parser failsafe 标量保真与别名节点预算限流器
+            │   ├── xml_xsd.rs              # quick-xml 禁 XXE/DTD 预算限流解析与 XSD 5 表结构化器
+            │   └── normalize.rs            # 真实表头打分、多级合并拼接、纵向填充、一表多块拆分与列画像
+            ├── engine/                     # DuckDB 存储与参数化查询内核
+            │   ├── pool.rs                 # 单专用写连接 + try_clone 并发读连接池与损坏隔离自愈
+            │   ├── schema.rs               # 元数据表、三通道表 DDL 生成器与内置标量解析宏注册
+            │   ├── ingest.rs               # Appender 10,000 行分批事务写入与取消检查
+            │   └── query_builder.rs        # 参数化筛选/排序/覆写 COALESCE 叠加/搜索/选区 FSUM 生成器
+            ├── ops/                        # 核心业务计算引擎
+            │   ├── numeric_date.rs         # 统一财务数值解析器 parseNumericCell 与公历日期解析器
+            │   ├── clean_mask.rs           # 9 类清洗算子、5 类脱敏与关联 display/formula 同步擦除
+            │   ├── expr_ast.rs             # 词法/递归下降语法/27 函数白名单校验与参数化 SQL 编译器
+            │   ├── health.rs               # 11 类只读数据体检向量化扫描器与报表小标题行豁免掩码
+            │   ├── pivot.rs                # 四象限多值透视聚合、__is_total_row 标记与确定性下钻引擎
+            │   ├── recipe.rs               # Recipe v1 JSON 校验与全链静态列名演化预检器
+            │   └── compare_join.rs         # 基准/对比窗口去重 FULL JOIN、4 类 JOIN 双模式与多表 Union
+            └── export/                     # 流式无损导出与矢量排版子系统
+                ├── xlsx_writer.rs          # rust_xlsxwriter constant_memory 单表/多表流式保真写出器
+                ├── text_writers.rs         # CSV / JSON / XML / YAML / SQL(含 DDL) 流式缓冲写出器
+                └── pdf_typst.rs            # 沙箱化 SandboxedReportWorld、安全 Markdown 转译器与矢量 PDF 编译器
 ```
 
 ### 1.3 分层依赖铁律
 
-1. **严格单向依赖**：`Views/Components → Hooks/Store → ipc/ → Rust commands/ → engine/ops/export`。禁止 Rust 引擎层感知前端路由或组件状态；禁止前端直接拼装 SQL 或拼接原始磁盘路径分隔符。
-2. **信任边界隔离**：所有来自 WebView 的输入在进入 `commands/` 时视为非受信数据，必须经过类型校验、范围校验、白名单校验与路径规范化后才能传入 `engine/`、`ops/` 或 `export/`。
-3. **跨端契约强同步**：所有 Rust 跨端结构体标注 `#[serde(rename_all = "camelCase")]` 并与 `src/types/` 接口字段名、可空性、枚举值 100% 一致；任何字段增删须在同一提交中两端同步更新并补齐单测。
+1. **单向无环调用**：严格遵循 `views → components/hooks/store → ipc → commands → import/ops/export → engine`。底层 `engine` 与 `ops` 模块不反向依赖 Tauri 窗口对象，保证核心算法 100% 可脱离 GUI 在纯 `cargo test` 下高速单测。
+2. **单一解析与计算真值源**：所有文件解析、剪贴板表格解析、数值/日期判定、筛选排序、清洗、表达式与透视全部收敛在 Rust 内核实现，前端不重复维护第二套 CSV/JSON/XML/YAML 解析器或前端全表聚合逻辑，从根源消除前后端口径漂移。
+3. **零双轨遗留**：全栈严格按 `V1.0.0` 单一正式架构实现，不引入浏览器环境嗅探分支、IndexedDB 全表缓存分支或位图截图导出 PDF 分支。
 
 ---
 
-## 2. 存储引擎与核心数据模型设计
+### 1.4 全量技术栈与核心组件版本锁定清单（Pinned Component Matrix）
 
-### 2.1 DuckDB 三通道保真存储架构
+本节锁定全工程编译环境、后端 Crate、前端 NPM 包与安全测试工具的精确版本、启用特性（Features）与开源许可证。工程 `Cargo.toml`、`Cargo.lock`、`package.json` 与 `package-lock.json` 必须与此清单保持一致，升级任何主/次版本须经全套回归门禁验证并同步更新本节。
 
-为同时达成 **NFR-01（50 万~100 万+行流畅分析）** 与 **RL-01（原始值绝对保真）**，禁止将原始文件交由数据库默认类型推断自动导入（否则会剥离前导零、截断超长整数、改变科学计数法精度或破坏 Excel 空格与日期语义）。
+#### 表 1.4-A：编译工具链与系统运行环境锁定基线
 
-表匠采用 **「表匠受控保真解析 + DuckDB 三通道物理存储」** 架构：
+| 环境组件 | 精确锁定版本 | 用途与兼容性约束说明 |
+| :--- | :--- | :--- |
+| **Rust 编译器与工具链** | 基准锁定 `1.92.0`（`rust-toolchain.toml`，Edition `2021`，兼容 `1.92.0 ~ 1.99.x`） | `typst 0.15.1` 最低要求 Rust `1.92`；`Cargo.toml` 显式声明 `rust-version = "1.92"` |
+| **Windows C/C++ 工具链** | `MSVC 19.40+`（Visual Studio 2022 v17.10+ Build Tools）+ Windows 11 SDK `10.0.22621.0` | 编译 `duckdb` 静态内嵌 C++ 引擎与 Windows 原生 API 链接必需 |
+| **macOS 编译工具链** | `Xcode Command Line Tools 16.0`（Apple Clang `16.0.0`） | 编译 `aarch64-apple-darwin` 与 `x86_64-apple-darwin` 并合并 `universal-apple-darwin` 二进制 |
+| **Node.js 与 npm** | 基准锁定 `22.14.0`（`.nvmrc`，兼容 `22.12+ ~ 24.x`），npm `10.9.2+` | 前端构建、Vitest 单元测试与桌面端 WebView2 CDP 测试运行环境 |
+| **系统内置 WebView 内核** | Windows：Edge `WebView2 Evergreen Runtime`（`120.0+`，NSIS/MSI 内置标准下载引导器）；macOS：`WKWebView`（macOS 10.15+） | 免打包 Chromium 内核，保持安装包 `≤ 35 MB`（Win）/ `≤ 60 MB`（Mac Universal） |
+| **本地验证与真值对拍环境** | PowerShell `pwsh 7.6.0+`；Python `3.12.8`（仅开发/测试环境使用，不打入用户安装包）；Microsoft Excel `2021 / Microsoft 365 (16.0+)` | `pwsh` 驱动本地桌面 Excel COM 生成真值快照（生成的 JSON 真值快照入库供云端无 Office 的 GitHub Actions Runner 直接运行对拍单测） |
+
+#### 表 1.4-B：Rust 后端核心依赖版本锁定清单（`src-tauri/Cargo.toml`）
+
+| Crate 名称 | 精确锁定版本 | 显式启用 Features（禁用冗余默认项） | 开源许可证 | 核心工程职责 |
+| :--- | :--- | :--- | :---: | :--- |
+| `tauri` | `2.12.5` | `default`（`wry`, `compression`, `common-controls-v6`） | MIT OR Apache-2.0 | 桌面窗口宿主、原生文件拖放、强类型 IPC 与二进制/流式通道 |
+| `tauri-build` | `2.5.0` | `[]` | MIT OR Apache-2.0 | 编译期资源打包、图标嵌入与权限 Schema 生成 |
+| `tauri-plugin-dialog` | `2.8.4` | `default` | MIT OR Apache-2.0 | 操作系统原生多选文件导入框与导出目录选择框（与前端 `2.8.4` 精确同版本） |
+| `tauri-plugin-fs` | `2.7.1` | `default` | MIT OR Apache-2.0 | 受限作用域文件系统基础能力声明（与前端 `2.7.1` 精确同版本；**不引入 `plugin-shell` 减少攻击面**） |
+| `duckdb` | `1.20001.0` | `["bundled"]` | MIT | 静态源码内嵌 DuckDB 1.2 列式分析引擎（零外部动态库依赖） |
+| `tokio` | `1.54.1` | `["rt-multi-thread", "sync", "time", "macros"]` | MIT | 异步任务调度、阻塞线程池隔离与连接互斥并发控制 |
+| `tokio-util` | `0.7.20` | `["rt"]` | MIT | 提供线程安全层级 `CancellationToken` 实现毫秒级任务取消 |
+| `calamine` | `0.39.0` | `["dates"]` | MIT | 纯 Rust 高速读取 `.xlsx` / `.xlsm` / `.xlsb` / `.xls` / `.ods` 单元格与合并范围 |
+| `rust_xlsxwriter` | `0.105.0` | `["constant_memory", "zlib"]` | MIT OR Apache-2.0 | O(1) 常量内存流式写出单工作表及多工作表打包 `.xlsx` |
+| `csv` | `1.4.0` | `default` | MIT OR Unlicense | RFC 4180 标准流式 CSV/TSV 读写基础组件 |
+| `quick-xml` | `0.37.5` | `default` | MIT | 流式解析/写出 XML、XSD、提取 OOXML 样式/公式，并以容错模式（`check_end_names(false)`）解析伪 HTML `.xls` 与剪贴板 HTML `<table>` |
+| `saphyr-parser` | `0.4.1` | `default` | MIT OR Apache-2.0 | YAML 1.2 事件流解析器，支撑 `failsafe` 标量原文保留与别名展开计数熔断 |
+| `encoding_rs` | `0.8.44` | `default` | MIT OR Apache-2.0 | 高性能 UTF-8 / UTF-16 LE/BE / GB18030 流式字符集解码 |
+| `codepage` | `0.1.3` | `default` | MIT OR Apache-2.0 | OLE2 BIFF `.xls` 代码页编号至 `encoding_rs` 映射 |
+| `zip` | `4.6.1` | `default-features = false, features = ["deflate"]` | MIT | OOXML / ODS 压缩包读取与解压字节流上限包裹校验 |
+| `cfb` | `0.14.0` | `default` | MIT | OLE2 复合文档容器解析与加密流（`EncryptedPackage`）前置识别 |
+| `typst` | `0.15.1` | `default` | Apache-2.0 | 本地嵌入式多页排版编译器核心 |
+| `typst-pdf` | `0.15.1` | `default` | Apache-2.0 | 将编译后的 Typst 文档树无损输出为原生矢量 PDF 1.7 字节流 |
+| `typst-kit` | `0.15.1` | `["embed-fonts"]`（禁用网络包下载器） | Apache-2.0 | 内存字体槽位索引与字体回退加载辅助 |
+| `serde` | `1.0.229` | `["derive"]` | MIT OR Apache-2.0 | 跨端数据结构强类型序列化与反序列化 |
+| `serde_json` | `1.0.154` | `["raw_value", "preserve_order"]` | MIT OR Apache-2.0 | 保真保留任意精度数字原文与 JSON 对象键出现顺序 |
+| `ryu` | `1.0.20` | `default` | Apache-2.0 OR BSL-1.0 | IEEE-754 双精度最短精确无损十进制字符串格式化（按 `Apache-2.0` 分支满足合规白名单） |
+| `thiserror` | `2.0.21` | `default` | MIT OR Apache-2.0 | 零样板定义领域 `AppError` 枚举与错误源链转换 |
+| `chrono` | `0.4.45` | `default-features = false, features = ["std", "clock"]` | MIT OR Apache-2.0 | 无闰年偏差公历日期计算、1900/1904 序列转换与 `DATEDIFF` 运算 |
+| `sha2` | `0.11.3` | `default` | MIT OR Apache-2.0 | 计算源文件路径 SHA-256 脱敏摘要与发布产物完整性哈希 |
+| `uuid` | `1.29.3` | `["v4", "fast-rng"]` | MIT OR Apache-2.0 | 生成不可预测的 128 位十六进制物理表标识符（`[0-9a-f]{32}`） |
+
+#### 表 1.4-C：前端运行时、工程构建与测试安全工具版本锁定清单（`package.json` 及 QA 工具链）
+
+| 包名 / 工具名 | 精确锁定版本 | 依赖分类 | 开源许可证 | 核心工程职责与版本约束 |
+| :--- | :--- | :---: | :---: | :--- |
+| `react` / `react-dom` | `19.3.1` | Runtime | MIT | 现代函数式 UI 渲染引擎（严格并发安全与纯函数渲染） |
+| `@types/react` / `@types/react-dom` | `19.3.0` | Dev | MIT | React 19 官方静态类型定义包 |
+| `react-router-dom` | `7.18.5` | Runtime | MIT | 客户端内存路由（MemoryRouter）驱动 5 大视图切换 |
+| `zustand` | `5.0.16` | Runtime | MIT | 极简全局元数据与界面偏好状态库 |
+| `ag-grid-community` | `33.3.2` | Runtime | MIT | 社区版高性能数据网格内核（`infinite` 块级虚拟滚动模型） |
+| `ag-grid-react` | `33.3.2` | Runtime | MIT | AG Grid 官方 React 渲染桥接层（**与 `ag-grid-community` 精确锁定同补丁版本**） |
+| `@ag-grid-community/locale` | `33.3.2` | Runtime | MIT | 简体中文官方本地化词条包（**三包严格同版本 `33.3.2`**） |
+| `echarts` | `5.6.0` | Runtime | Apache-2.0 | Canvas 交互图表、2x PNG 导出及离屏无损矢量 SVG 渲染引擎 |
+| `lucide-react` | `0.460.0` | Runtime | ISC | 统一视觉字重的线性矢量图标集（支持按需 Tree-shaking） |
+| `xlsx`（SheetJS CE） | `0.20.3` | Runtime | Apache-2.0 | 锁定官方 tarball + SHA-512 校验值，**仅限在隔离 Worker 内用于异常容器兜底与 xls/xlsb 稀疏公式提取** |
+| `@tauri-apps/api` | `2.12.4` | Runtime | MIT OR Apache-2.0 | 前端 Tauri IPC 接口（Tauri 2.12 系列中 JS 包 `2.12.4` 与 Rust `tauri 2.12.5` 为官方配套锁定版本） |
+| `@tauri-apps/plugin-dialog` | `2.8.4` | Runtime | MIT OR Apache-2.0 | 与后端 `tauri-plugin-dialog 2.8.4` 精确对称锁定 |
+| `@tauri-apps/plugin-fs` | `2.7.1` | Runtime | MIT OR Apache-2.0 | 与后端 `tauri-plugin-fs 2.7.1` 精确对称锁定 |
+| `typescript` | `5.9.3` | Dev | Apache-2.0 | 静态类型编译器（开启 `strict`、`noUncheckedIndexedAccess`、`noUnusedLocals`） |
+| `vite` / `@vitejs/plugin-react` | `6.4.5` / `4.7.0` | Dev | MIT | 极速前端模块打包与按路由代码分割（Code Splitting） |
+| `tailwindcss` / `postcss` / `autoprefixer` | `3.4.19` / `8.5.32` / `10.6.2` | Dev | MIT | 原子化样式构建与 CSS Token 主题映射 |
+| `@tauri-apps/cli` | `2.12.4` | Dev | MIT OR Apache-2.0 | 桌面开发联调与跨平台安装包构建 CLI |
+| `vitest` / `jsdom` | `3.2.7` / `26.0.0` | Dev | MIT | 前端单元、组件 DOM 与跨端契约一致性测试运行环境 |
+| `puppeteer` | `25.16.0` | Dev | Apache-2.0 | 驱动 `tools/verify-ui.cjs`（`tablesmith-verify`）与 E2E 脚本连接真实桌面 `exe` 执行像素级验收 |
+| `pypdf` / `pdfplumber` | `5.3.0` / `0.11.5` | Python QA | BSD-3-Clause / MIT | 自动化解析编译产出的矢量 PDF，断言页数、中文可提取性与跨页重复表头 |
+| `cargo-deny` | `0.18.0` | CI Gate | MIT OR Apache-2.0 | CI 自动审计 Rust 依赖树开源许可证白名单（支持 `OR` 表达式）与禁用包黑名单 |
+| `gitleaks` | `8.30.1` | Security Gate | MIT | 提交前与 CI 阶段仓库敏感凭证扫描门禁 |
+| `Noto Sans CJK SC`（子集） | `2.004`（Regular + Bold 子集） | Bundled Asset | SIL OFL-1.1 | 随 `src-tauri/resources/fonts/` 离线打包（完整覆盖《通用规范汉字表》8,105 字、GB2312、ASCII 及 `¥$€£₩฿%‰` 财务符号，体积约 7.5 MB） |
+
+#### 1.4.4 明确禁用的依赖与技术黑名单
+
+1. **禁止引入位图截图式 PDF 库**（如 `jspdf`、`html2canvas`、`dom-to-image`）：避免导出模糊位图、文字不可检索与长表跨页腰斩。
+2. **禁止引入过时的第三方图表封装壳**（如 `echarts-for-react`）：直接基于原生 `echarts 5.6.0` 与 React `useRef` 精确受控生命周期，杜绝 React 19 严格模式下的双实例泄漏。
+3. **禁止在前端包保留重复数据解析库**（如 `papaparse`、`fast-xml-parser`、`js-yaml`）：所有文本与结构化文件统一由 Rust 内核解析，减小前端包体积并保证唯一保真口径。
+4. **禁止引入任何传染性许可证组件**（GPL / LGPL 动态链接受限项 / AGPL / SSPL / 商业付费授权组件如 `ag-grid-enterprise`）。
+
+---
+
+## 2. 存储引擎架构与核心数据模型设计
+
+### 2.1 DuckDB 三通道保真存储原理与 ER 模型
+
+若直接将外部 CSV/Excel/JSON 交由数据库原生自动推断导入，数据库会将 `"00892"` 转为整数 `892`、将 `"9007199254740993"` 截断精度、将 `"19.50"` 抹去尾随零，直接违反 `SRS.md` **RL-01（原始值绝对保真）**。为此，表匠设计了 **「Rust 保真规整入库 + DuckDB 三通道物理隔离存储」** 模型：
+
+- **通道 1（原始文本与伴生向量化索引主表 `s_<sheet_id>`）**：每一业务列必存 `c_<i> VARCHAR NOT NULL` 精确原始文本；当该列可解析数值或日期占比达到伴生阈值时，同表并排物化 `n_<i> DOUBLE` 或 `d_<i> BIGINT`（UTC 毫秒时间戳），兼顾 100% 文本无损还原与百万行原生 SIMD 数值/日期加速。
+- **通道 2（稀疏显示格式与公式伴生表 `m_<sheet_id>`）**：仅存储 `display_text != raw_value` 的格式化文本及非空 `formula_text`；对于纯 CSV/JSON/日志类无格式大表，**完全不创建 `m_` 表**，实现零冗余磁盘与查询开销。
+- **通道 3（受控编辑三态覆写日志表 `e_<sheet_id>`）**：按操作流水号记录用户在纠错编辑态提交的修改，主表 `s_` 永不原地改写，支持毫秒级多步撤销、重做、单格还原与整表还原。
 
 ```mermaid
 erDiagram
     WORKSPACE_META ||--o{ DATASETS : manages
     DATASETS ||--o{ SHEETS : contains
-    SHEETS ||--|| SHEET_RAW_TABLE : "通道1: 原始精确文本+伴生索引"
-    SHEETS ||--o{ SHEET_CELL_META : "通道2: 稀疏格式与公式表"
-    SHEETS ||--o{ SHEET_CELL_EDITS : "通道3: 受控编辑三态覆写日志"
-    SHEETS ||--o{ SHEET_STEPS : "处理步骤快照链"
-    SHEETS ||--o{ TEMP_VIEWS : "下钻/对比/关联临时视图"
+    SHEETS ||--|| SHEET_RAW_TABLE : "通道1: s_<sheet_id>"
+    SHEETS ||--o| SHEET_CELL_META : "通道2: m_<sheet_id> (稀疏按需)"
+    SHEETS ||--o| SHEET_CELL_EDITS : "通道3: e_<sheet_id> (首次编辑懒建)"
+    SHEETS ||--o{ SHEET_STEPS : "未提交加工步骤快照链"
+    SHEETS ||--o{ TEMP_VIEWS : "下钻/对比/JOIN/Union 临时结果表"
 
     WORKSPACE_META {
-        int schema_version PK
+        int schema_version PK "固定为 1"
         int active_dataset_index
         int active_sheet_index
-        string last_export_dir "受信任的最近授权导出目录"
-        json authorized_export_dirs "原生对话框授权目录白名单"
+        varchar last_export_dir "最近一次原生授权导出目录"
+        json authorized_export_dirs "经原生对话框授权的目录真实路径白名单"
         bigint updated_at
     }
     DATASETS {
-        string dataset_id PK
-        string file_name
-        string file_type
-        string source_path_hash
-        json import_notes
+        varchar dataset_id PK "32位十六进制UUID"
+        varchar file_name
+        varchar file_type
+        varchar source_path_hash "SHA-256摘要, 零明文路径泄露"
+        json import_notes "string[]"
         bigint created_at
     }
     SHEETS {
-        string sheet_id PK
-        string dataset_id FK
-        string name
+        varchar sheet_id PK "32位十六进制UUID"
+        varchar dataset_id FK
+        varchar name
         int ordinal
-        json headers
-        json column_profiles
+        json headers "string[]"
+        json column_profiles "Array<text|number|date>"
+        json companion_flags "Array<{hasNum:bool, hasDate:bool}>"
+        json pivot_col_meta "透视结果表列角色元数据(可空)"
         bigint row_count
         bool has_display
         bool has_formulas
     }
     SHEET_RAW_TABLE {
-        bigint __row_id PK
-        varchar c_0 "原始精确文本"
-        double n_0 "伴生数值索引(按需生成)"
-        bigint d_0 "伴生日期毫秒(按需生成)"
+        bigint __row_id PK "0-based 源文件严格行序"
+        bool __is_total_row "仅透视快照表含该列: 区分总计行与普通维度行"
+        varchar c_0 "第0列精确原始文本"
+        double n_0 "第0列伴生双精度数值(按需)"
+        bigint d_0 "第0列伴生UTC毫秒(按需)"
     }
     SHEET_CELL_META {
         bigint row_id PK
         int col_idx PK
-        varchar display_text "显示与原值不同时存"
-        varchar formula_text "不含前导="
+        varchar display_text
+        varchar formula_text
     }
     SHEET_CELL_EDITS {
         bigint edit_id PK
@@ -167,31 +338,37 @@ erDiagram
         int col_idx
         varchar old_value
         varchar new_value
-        double new_num "新值数值索引(可空)"
-        bigint new_date "新值日期毫秒(可空)"
+        double new_num
+        bigint new_date
         bigint edited_at
         varchar status "active | undone | discarded"
     }
     SHEET_STEPS {
-        string sheet_id PK, FK
-        int step_index PK
-        string op_type
-        json step_payload
-        string snapshot_table
+        varchar sheet_id PK, FK
+        int step_index PK "0-based 递增步号"
+        varchar op_type
+        varchar label "面向界面的中文步骤摘要"
+        json step_payload "RecipeStep JSON"
+        varchar snapshot_table "st_<uuid> 快照主表名"
+        varchar snapshot_meta_table "stm_<uuid> 稀疏格式快照表(可空)"
         json headers
         json column_profiles
+        json companion_flags
+        json pivot_col_meta
         bool has_display
         bool has_formulas
         bigint rows_before
         bigint rows_after
     }
     TEMP_VIEWS {
-        string temp_sheet_id PK
-        string parent_sheet_id FK
-        string kind "drill | compare | join | union"
-        string physical_table
+        varchar temp_sheet_id PK "32位十六进制UUID"
+        varchar parent_sheet_id
+        varchar kind "drill | compare | join | union"
+        varchar physical_table "tv_<uuid>"
+        varchar physical_meta_table "tvm_<uuid>(可空)"
         json headers
         json column_profiles
+        json companion_flags
         bigint row_count
         bool has_display
         bool has_formulas
@@ -199,14 +376,14 @@ erDiagram
     }
 ```
 
-### 2.2 DuckDB 物理表 DDL 与索引规范
+### 2.2 物理表完整 DDL 与引擎内置解析宏
 
-所有物理表名中的 `<id>` 均由 Rust 内部生成 16 字节随机十六进制标识符（`[0-9a-f]{32}`），绝不直接嵌入用户文件名或工作表名，彻底杜绝表名注入与非法字符问题。
+所有动态表名中的 `<id>` 均强制校验匹配 `^[0-9a-f]{32}$`，绝不将用户文件名、工作表名或列名拼入物理标识符：
 
 ```sql
--- 1. 工作区元数据（单行配置，包含受信任的已授权导出目录白名单）
+-- 1. 工作区控制表（单行记录，schema_version 固定为 1）
 CREATE TABLE IF NOT EXISTS workspace_meta (
-    schema_version         INTEGER PRIMARY KEY,
+    schema_version         INTEGER PRIMARY KEY CHECK (schema_version = 1),
     active_dataset_index   INTEGER NOT NULL DEFAULT 0,
     active_sheet_index     INTEGER NOT NULL DEFAULT 0,
     last_export_dir        VARCHAR,
@@ -214,39 +391,41 @@ CREATE TABLE IF NOT EXISTS workspace_meta (
     updated_at             BIGINT  NOT NULL
 );
 
--- 2. 数据源登记表
+-- 2. 数据源表
 CREATE TABLE IF NOT EXISTS datasets (
     dataset_id       VARCHAR PRIMARY KEY,
     file_name        VARCHAR NOT NULL,
     file_type        VARCHAR NOT NULL,
-    source_path_hash VARCHAR NOT NULL, -- SHA-256 摘要，不存敏感路径明文
+    source_path_hash VARCHAR NOT NULL,
     import_notes     JSON    NOT NULL DEFAULT '[]',
     created_at       BIGINT  NOT NULL
 );
 
--- 3. 工作表元数据表
+-- 3. 工作表注册表
 CREATE TABLE IF NOT EXISTS sheets (
     sheet_id        VARCHAR PRIMARY KEY,
     dataset_id      VARCHAR NOT NULL REFERENCES datasets(dataset_id),
     name            VARCHAR NOT NULL,
     ordinal         INTEGER NOT NULL,
-    headers         JSON    NOT NULL, -- string[]
-    column_profiles JSON    NOT NULL, -- Array<'text' | 'number' | 'date'>
+    headers         JSON    NOT NULL,
+    column_profiles JSON    NOT NULL,
+    companion_flags JSON    NOT NULL,
+    pivot_col_meta  JSON,
     row_count       BIGINT  NOT NULL,
     has_display     BOOLEAN NOT NULL DEFAULT FALSE,
     has_formulas    BOOLEAN NOT NULL DEFAULT FALSE
 );
 
--- 4. 通道 1：工作表原始主表（按 sheet 动态创建）
+-- 4. 通道 1：工作表数据主表（列数上限 1,024 业务列）
 CREATE TABLE s_<sheet_id> (
-    __row_id BIGINT PRIMARY KEY,       -- 0-based 严格保持源文件行序
-    c_0      VARCHAR NOT NULL,         -- 精确原始文本（空值存 ''）
-    n_0      DOUBLE,                   -- 仅当列满足伴生数值索引阈值时创建
-    d_0      BIGINT                    -- 仅当列满足伴生日期索引阈值时创建（UTC 毫秒）
-    -- 其余列按 c_<i> / n_<i> / d_<i> 动态生成
+    __row_id BIGINT PRIMARY KEY,
+    c_0      VARCHAR NOT NULL,
+    n_0      DOUBLE,   -- 当 companion_flags[0].hasNum == true 时创建
+    d_0      BIGINT    -- 当 companion_flags[0].hasDate == true 时创建
+    -- 依次生成至 c_<k-1>
 );
 
--- 5. 通道 2：稀疏格式与公式伴生表（仅当 has_display OR has_formulas 为 true 时创建）
+-- 5. 通道 2：稀疏显示文本与公式表（仅当 has_display OR has_formulas 时创建）
 CREATE TABLE m_<sheet_id> (
     row_id       BIGINT  NOT NULL,
     col_idx      INTEGER NOT NULL,
@@ -255,7 +434,7 @@ CREATE TABLE m_<sheet_id> (
     PRIMARY KEY (row_id, col_idx)
 );
 
--- 6. 通道 3：受控编辑三态覆写日志表（首次编辑时懒创建）
+-- 6. 通道 3：受控编辑覆写三态日志表（首次触发 apply_cell_edit 时懒创建）
 CREATE TABLE e_<sheet_id> (
     edit_id    BIGINT  PRIMARY KEY,
     row_id     BIGINT  NOT NULL,
@@ -267,76 +446,92 @@ CREATE TABLE e_<sheet_id> (
     edited_at  BIGINT  NOT NULL,
     status     VARCHAR NOT NULL CHECK (status IN ('active', 'undone', 'discarded'))
 );
-CREATE INDEX idx_e_<sheet_id>_cell ON e_<sheet_id> (row_id, col_idx, edit_id DESC);
-CREATE INDEX idx_e_<sheet_id>_status ON e_<sheet_id> (status, edit_id DESC);
+CREATE INDEX idx_e_<sheet_id>_lookup ON e_<sheet_id> (status, row_id, col_idx, edit_id DESC);
 
--- 7. 处理步骤快照链（保存每步后的完整列元信息以便 undo_step 精确还原）
+-- 7. 未提交处理步骤快照链
 CREATE TABLE IF NOT EXISTS sheet_steps (
-    sheet_id        VARCHAR NOT NULL REFERENCES sheets(sheet_id),
-    step_index      INTEGER NOT NULL,
-    op_type         VARCHAR NOT NULL,
-    step_payload    JSON    NOT NULL,
-    snapshot_table  VARCHAR NOT NULL,
-    headers         JSON    NOT NULL,
-    column_profiles JSON    NOT NULL,
-    has_display     BOOLEAN NOT NULL DEFAULT FALSE,
-    has_formulas    BOOLEAN NOT NULL DEFAULT FALSE,
-    rows_before     BIGINT  NOT NULL,
-    rows_after      BIGINT  NOT NULL,
+    sheet_id            VARCHAR NOT NULL REFERENCES sheets(sheet_id),
+    step_index          INTEGER NOT NULL,
+    op_type             VARCHAR NOT NULL,
+    label               VARCHAR NOT NULL,
+    step_payload        JSON    NOT NULL,
+    snapshot_table      VARCHAR NOT NULL,
+    snapshot_meta_table VARCHAR,
+    headers             JSON    NOT NULL,
+    column_profiles     JSON    NOT NULL,
+    companion_flags     JSON    NOT NULL,
+    pivot_col_meta      JSON,
+    has_display         BOOLEAN NOT NULL DEFAULT FALSE,
+    has_formulas        BOOLEAN NOT NULL DEFAULT FALSE,
+    rows_before         BIGINT  NOT NULL,
+    rows_after          BIGINT  NOT NULL,
     PRIMARY KEY (sheet_id, step_index)
 );
 
--- 8. 临时视图注册表（下钻明细、对比、JOIN/Union 结果，自带列元信息供虚拟分页直接渲染）
+-- 8. 临时结果视图注册表
 CREATE TABLE IF NOT EXISTS temp_views (
-    temp_sheet_id   VARCHAR PRIMARY KEY,
-    parent_sheet_id VARCHAR,
-    kind            VARCHAR NOT NULL CHECK (kind IN ('drill', 'compare', 'join', 'union')),
-    physical_table  VARCHAR NOT NULL,
-    headers         JSON    NOT NULL,
-    column_profiles JSON    NOT NULL,
-    row_count       BIGINT  NOT NULL,
-    has_display     BOOLEAN NOT NULL DEFAULT FALSE,
-    has_formulas    BOOLEAN NOT NULL DEFAULT FALSE,
-    created_at      BIGINT  NOT NULL
+    temp_sheet_id       VARCHAR PRIMARY KEY,
+    parent_sheet_id     VARCHAR,
+    kind                VARCHAR NOT NULL CHECK (kind IN ('drill', 'compare', 'join', 'union')),
+    physical_table      VARCHAR NOT NULL,
+    physical_meta_table VARCHAR,
+    headers             JSON    NOT NULL,
+    column_profiles     JSON    NOT NULL,
+    companion_flags     JSON    NOT NULL,
+    row_count           BIGINT  NOT NULL,
+    has_display         BOOLEAN NOT NULL DEFAULT FALSE,
+    has_formulas        BOOLEAN NOT NULL DEFAULT FALSE,
+    created_at          BIGINT  NOT NULL
 );
 ```
 
-### 2.3 三通道运行规则、列画像阈值与受控编辑状态机
+**数据库连接初始化标量函数注册**：在打开每个 DuckDB 连接时，通过 `Connection::create_scalar_function` 注册两个零副作用纯 Rust 向量化标量函数——`ts_parse_num(VARCHAR) -> DOUBLE` 与 `ts_parse_date(VARCHAR) -> BIGINT`，直接调用 `src-tauri/src/ops/numeric_date.rs` 中的统一解析器，保证即使用户对未生成伴生 `n_<i>`/`d_<i>` 的混合文本列执行数值筛选、排序或 AST 算术计算，其解析语义也与入库期 100% 严格一致。
 
-1. **列画像与伴生索引阈值**：
-   - 导入完成入库前，采样每列前 `200` 个非空单元格：
-     - 满足财务数值解析器 `parseNumericCell` 占比 `>= 0.8` 判为 `'number'`；
-     - 否则满足日期解析器 `parseDateCell` 占比 `>= 0.8` 判为 `'date'`；
-     - 其余判为 `'text'`。
-   - **伴生索引列按需生成**：凡非空样本中 `parseNumericCell` 可解析占比 `>= 0.7` 即创建 `n_<i> DOUBLE`（确保含少量脏文本的数值列同样享有向量化排序、筛选与聚合性能）；日期占比 `>= 0.7` 即创建 `d_<i> BIGINT`（UTC 毫秒）。
-   - **裸数字与带格式数字文本精确区分**：去重（`FR-05`）与对比（`FR-08`）遵循桌面 Excel 口径区分裸数字与带格式数字文本（`1000` ≠ `1,000`，`0.1` ≠ `10%`）。仅当原始文本 `c_<i>` 匹配裸数字正则 `exactNumber`（可选正负号、整数/小数/科学计数，不含千分位/货币符/百分号/括号）时按 `n_<i>` 按值比对，否则按 `c_<i>` 原始文本比对。
+### 2.3 列画像、15 位有效数字裸数字判据与受控编辑状态机
 
-2. **受控编辑三态流转状态机（`e_<sheet_id>`）**：
+1. **列画像采样与伴生列创建阈值**：
+   - 入库或生成加工快照时，均匀采样每列最多 `500` 个非空单元格：严格调用与 `SRS.md §5.5.1` 一致的 `parseNumericCell`（已前置排除多位前导零编码串如 `'00892'` 及有效十进制位数 `> 15` 位的超长整数如 19 位雪花 ID）与 `parseDateCell`（含 `YYYY-MM-DD`/`YYYY/M/D`/`M/D/YYYY`/中文日期/`YYYYMMDD`）：若 `parseNumericCell` 可解析占比 `≥ 80%` 标为 `'number'`，否则若 `parseDateCell` 可解析占比 `≥ 80%` 标为 `'date'`，其余标为 `'text'`；
+   - 当非空样本中 `parseNumericCell` 命中率 `≥ 60%` 时即生成伴生列 `n_<i> DOUBLE`；`parseDateCell` 命中率 `≥ 60%` 时即生成伴生列 `d_<i> BIGINT`；使掺杂少量脏文本的财务金额列直接享有原生列式数值扫描，同时保证前导零商品编码列与 19 位超长订单号列保持纯文本画像，绝不因 `DOUBLE` 53 位尾数截断而在排序或数值筛选中产生误匹配。
+2. **纯净裸数字与格式数字文本边界判据（`isExactComparableNumber`）**：
+   - 满足正则 `^[+-]?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$`（无前导零如 `0012`、无千分位逗号、无货币符、无百分号、无括号），且非科学计数下有效十进制数字位数 `≤ 15` 位，且绝对值 `≤ 9.99999999999999e307`；
+   - 去重（`dedupe`）、对比（`compare`）、关联（`join`）及 `.xlsx` 数值格写出均严格使用该判据：既区分裸数字 `1000` 与带千分位文本 `1,000`，又确保 `199` 与 `199.00` 按数值等价，同时守护前导零与超 15 位长编号逐字精确比对。
+3. **受控编辑三态流转状态机（`e_<sheet_id>`）**：
 
 ```mermaid
 stateDiagram-v2
-    [*] --> active : apply_cell_edit\n(先把同表全部 undone 置 discarded)
-    active --> undone : undo_cell_edit\n(取 active 中最大 edit_id)
-    undone --> active : redo_cell_edit\n(取 undone 中最小 edit_id)
-    undone --> discarded : 发生新的 apply_cell_edit\n(截断重做分支)
+    [*] --> active : apply_cell_edit\n(同事务先将该表全部 undone 置为 discarded)
+    active --> undone : undo_cell_edit\n(取 status='active' 中最大 edit_id)
+    undone --> active : redo_cell_edit\n(取 status='undone' 中最小 edit_id)
+    undone --> discarded : 触发新的 apply_cell_edit\n(截断历史未重做分支)
     active --> discarded : restore_cell_original / clear_all_cell_edits
     undone --> discarded : restore_cell_original / clear_all_cell_edits
-    discarded --> [*] : 永久失效不可重做
+    discarded --> [*] : 终态归档不可恢复
 ```
 
-   - **有效值叠加口径**：所有查询、排序、筛选、聚合、导出与数据处理读取工作表时，对每个单元格取最新一条 `status = 'active'` 覆写，通过 `COALESCE(e.new_value, s.c_i)`、`COALESCE(e.new_num, s.n_i)`、`COALESCE(e.new_date, s.d_i)` 动态叠加生效；
-   - **唯一单元格计数**：`SheetMeta.editCount = COUNT(DISTINCT (row_id, col_idx)) WHERE status = 'active'`，与审计抽屉 `list_cell_edits` 条目一一对应；
-   - **格式与公式角标联动**：存在 `active` 覆写的单元格在视图查询中屏蔽 `m_<sheet_id>` 的 `display_text` 与 `formula_text`（前端隐藏绿色公式角标并显示浅琥珀色修改角标）；一旦该格无任何 `active` 覆写（经撤销、单格还原或整表清空），原始 `m_` 表的显示文本、公式文本与绿色公式角标自动恢复。
+### 2.4 DuckDB 运行时安全锁、内存配额与损坏自愈
 
-3. **DuckDB 运行时参数与存储空间模型**：
-   - 启动配置：`memory_limit = min(40% 物理内存, 4GB)`、`temp_directory = $APPDATA/com.zhanglx.tablesmith/tmp`、`threads = max(2, min(CPU逻辑核数, 8))`、`preserve_insertion_order = true`；
-   - **百万行存储估算**：100 万行 × 15 列典型 CSV（约 150 MB 原始文本）经 DuckDB 字典/位压缩列式编码存储后，主表 `s_` + 伴生索引列磁盘占用约 `80 ~ 130 MB`（无格式 CSV 不建 `m_` 表）；
-   - **空间回收与损坏自愈**：删除数据源、关闭临时视图或重置步骤时立即 `DROP TABLE` 并按阈值触发 `CHECKPOINT`；工作区总大小超过 `2 GB` 时 `workspace_init` 与导入响应回传 `workspaceBytes` 供前端温和提醒；启动打开数据库若检测到磁盘损坏，自动归档为 `workspace.duckdb.corrupt.<ts>` 并重建干净数据库同时提示用户。
+1. **引擎级安全与内存初始化配置**：
+   ```sql
+   SET enable_external_access = false;               -- 物理锁死 DuckDB SQL 直接读写本地磁盘或发起 HTTP 请求的能力
+   SET autoinstall_known_extensions = false;         -- 禁止任何联网自动下载扩展行为
+   SET autoload_known_extensions = false;
+   SET memory_limit = '<min(40% RAM, 4GB)>';
+   SET temp_directory = '<$APPDATA/com.zhanglx.tablesmith/tmp>';
+   SET threads = <clamp(num_cpus, 2, 8)>;
+   SET preserve_insertion_order = true;
+   ```
+2. **空间回收与完整性自愈**：
+   - 每次执行 `dataset_remove`、`reset_steps`、`commit_steps_to_sheet` 或 `close_temp_sheet` 删除底层表后，若累计释放行数超过 `100,000` 行则自动执行 `FORCE CHECKPOINT` 收缩 WAL 日志并归还空闲页；
+   - `workspace_init` 启动时验证数据库可正常打开且 `workspace_meta.schema_version == 1`，同时自动遍历清理上一次异常退出可能遗留的 `temp_views` 临时物理表与 `tmp/` 溢写残片；若数据库文件头损坏无法挂载，自动将其重命名为 `workspace.duckdb.corrupt.<unix_ms>`，原地创建全新数据库并在返回载荷中附带 `recoveredFromCorruption: true` 供界面弹出温和提示。
 
-### 2.4 跨端强类型契约定义（TypeScript ↔ Rust `serde`）
+---
+
+### 2.5 跨端强类型契约完整定义（`src/types/` ↔ Rust `serde`）
+
+所有 Rust 跨端结构体统一标记 `#[derive(Serialize, Deserialize)]` 与 `#[serde(rename_all = "camelCase")]`：
 
 ```typescript
-// ---------- 1. 导入中间网格契约 ----------
+// ==================== 1. 导入中间网格契约 ====================
 export interface DateCell { date: string; serial?: number; }
 export interface ErrorCell { error: string; }
 export type GridCell = null | string | number | boolean | DateCell | ErrorCell;
@@ -350,30 +545,40 @@ export interface RawSheet {
   merges: MergeRange[];
   uncachedFormulas: number;
   formats: string[];
-  cellFormats: number[][];                   // 与 cells 同维，指向 formats 下标，-1 为常规
-  formulas: Array<[number, number, string]>; // [row, col, formula] 不含前导 =
+  cellFormats: number[][];
+  formulas: Array<[number, number, string]>;
 }
 
 export interface RawWorkbook {
   sheets: RawSheet[];
   notices: string[];
   date1904: boolean;
-  formulasPending?: boolean;                 // xls/xlsb 需经 SheetJS 补读稀疏公式
-  recalcOnOpen?: boolean;                    // <calcPr fullCalcOnLoad="1"> 提示
+  formulasPending?: boolean;
+  recalcOnOpen?: boolean;
 }
 
-// ---------- 2. 工作区、分页、搜索与错误契约 ----------
+// ==================== 2. 工作区、工作表元数据与进度流契约 ====================
 export type ValueMode = 'excel' | 'raw';
+export type ColumnProfile = 'text' | 'number' | 'date';
+
+export interface PivotColDescriptor {
+  colIdx: number;
+  role: 'rowDim' | 'bucketMetric' | 'rowTotalMetric';
+  colDimValue?: string;                      // role === 'bucketMetric' 时精确记录列交叉取值（可为空串 ''）
+  metricId?: string;
+}
 
 export interface SheetMeta {
   sheetId: string;
   name: string;
   headers: string[];
   rowCount: number;
-  columnProfiles: Array<'text' | 'number' | 'date'>;
+  columnProfiles: ColumnProfile[];
   hasDisplay: boolean;
   hasFormulas: boolean;
   editCount: number;                         // 当前存在 active 覆写的唯一单元格数
+  stepCount: number;                         // 当前存在未提交加工步骤的数量
+  pivotCols?: PivotColDescriptor[];          // 透视结果表列角色描述，保证前端双击精确构造 DrillColTarget
 }
 
 export interface DatasetMeta {
@@ -381,7 +586,7 @@ export interface DatasetMeta {
   fileName: string;
   fileType: string;
   sheets: SheetMeta[];
-  importNotes?: string[];
+  importNotes: string[];
 }
 
 export interface WorkspaceSnapshot {
@@ -390,6 +595,16 @@ export interface WorkspaceSnapshot {
   activeSheetIndex: number;
   lastExportDir?: string;
   workspaceBytes: number;
+  recoveredFromCorruption: boolean;
+}
+
+export interface TaskProgressPayload {
+  taskId: string;
+  phase: 'reading' | 'normalizing' | 'ingesting' | 'computing' | 'exporting' | 'compiling_pdf';
+  processedRows: number;
+  totalRows?: number;
+  percent?: number;
+  message: string;
 }
 
 export type ImportOutcomePayload =
@@ -397,6 +612,7 @@ export type ImportOutcomePayload =
   | { kind: 'needsFallback'; fileName: string; fileType: string; reason: string }
   | { kind: 'needsFormulaBytes'; dataset: DatasetMeta; workspaceBytes: number };
 
+// ==================== 3. 虚拟分页、排序筛选、搜索与复制契约 ====================
 export interface SortSpec {
   colIdx: number;
   direction: 'asc' | 'desc';
@@ -409,20 +625,48 @@ export type FilterOperator =
 
 export interface ColumnFilterSpec {
   colIdx: number;
-  kind: 'number' | 'text' | 'date';
-  op: FilterOperator;
-  value?: string;                            // 区间筛选由同列两条 AND 条件表达
+  kind: ColumnProfile;
+  op?: FilterOperator;
+  value?: string;
+  selectedValues?: string[];                 // 列头按枚举值多选筛选
 }
 
 export interface PageRow {
   rowId: number;
-  cells: string[];                           // 叠加 active 覆写后的当前原始文本
+  isTotalRow?: boolean;                      // 透视结果表底部「总计」行专用强类型标记（防与字面值 "总计" 混淆）
+  cells: string[];                           // 叠加 active 覆写后的精确原始值
   display?: Record<number, string>;          // 稀疏：Excel 显示文本（被编辑格不返回）
-  formulas?: Record<number, string>;         // 稀疏：不含前导 = 的公式文本（被编辑格不返回）
-  edited?: Record<number, string>;           // 稀疏：colIdx -> 最初原始值 originalValue
+  formulas?: Record<number, string>;         // 稀疏：不含 = 的公式文本（被编辑格不返回）
+  edited?: Record<number, string>;           // 稀疏：colIdx -> 主表最初原始值 originalValue
 }
 
-export type CellEditStatus = 'active' | 'undone' | 'discarded';
+// ==================== 4. 体检、受控编辑、步骤链、透视、对比与关联契约 ====================
+export type HealthFindingType =
+  | 'duplicateKey' | 'formulaError' | 'duplicateRow' | 'whitespace'
+  | 'numberAsText' | 'nonNumeric' | 'mixedDateFormat' | 'variantSpelling'
+  | 'typedInFormulaColumn' | 'missing' | 'outlier';
+
+export interface HealthFinding {
+  id: string;
+  type: HealthFindingType;
+  severity: 'error' | 'warn' | 'info';
+  column?: string;
+  colIdx?: number;
+  count: number;
+  message: string;
+  sampleRows: number[];                      // 1-based 样本行号（最多 20 个）
+  variantCandidates?: Array<{ value: string; count: number }>; // variantSpelling 就地选规范写法候选集
+  suggestedStep?: RecipeStep;
+}
+
+export interface HealthReport {
+  sheetId: string;
+  totalRows: number;
+  errorCount: number;
+  warnCount: number;
+  infoCount: number;
+  findings: HealthFinding[];
+}
 
 export interface CellEditActionResult {
   editId: number;
@@ -437,49 +681,10 @@ export interface CellEditRecord {
   rowId: number;
   colIdx: number;
   header: string;
-  originalValue: string;                     // 主表 s_ 中的最初原值
-  currentValue: string;                      // 当前最新 active 覆写值
+  originalValue: string;
+  currentValue: string;
   lastEditId: number;
   editedAt: number;
-}
-
-export type AppErrorCode =
-  | 'INVALID_INPUT' | 'FILE_TOO_LARGE' | 'ENCRYPTED_FILE'
-  | 'MALICIOUS_CONTENT' | 'EXPRESSION_ERROR' | 'MISSING_COLUMN'
-  | 'CANCELLED' | 'FILE_LOCKED' | 'PERMISSION_DENIED'
-  | 'IO_ERROR' | 'DB_ERROR';
-
-export interface AppErrorPayload {
-  code: AppErrorCode;
-  message: string;                           // 面向用户的中文可操作指引
-  detail?: Record<string, unknown>;          // 结构化定位（如 { stepIndex, column, line, col }）
-}
-
-// ---------- 3. 体检、透视、步骤（Recipe）、对比/JOIN、图表、导出与报表契约 ----------
-export type HealthFindingType =
-  | 'duplicateKey' | 'formulaError' | 'duplicateRow' | 'whitespace'
-  | 'numberAsText' | 'nonNumeric' | 'mixedDateFormat' | 'variantSpelling'
-  | 'typedInFormulaColumn' | 'missing' | 'outlier';
-
-export interface HealthFinding {
-  id: string;
-  type: HealthFindingType;
-  severity: 'error' | 'warn' | 'info';
-  column?: string;
-  colIdx?: number;
-  count: number;
-  message: string;
-  sampleRows: number[];                      // 1-based 行号样例
-  suggestedStep?: RecipeStep;                // 7 类可确定性修复项附带一键清洗模板
-}
-
-export interface HealthReport {
-  sheetId: string;
-  totalRows: number;
-  errorCount: number;
-  warnCount: number;
-  infoCount: number;
-  findings: HealthFinding[];
 }
 
 export interface PivotMetric {
@@ -490,9 +695,9 @@ export interface PivotMetric {
 }
 
 export interface PivotConfig {
-  rowFields: string[];                       // 1~3 级行维度
-  colField?: string;                         // 可选列交叉维度
-  metrics: PivotMetric[];                    // >= 1 项度量指标
+  rowFields: string[];                       // 1 ~ 3 级行分组字段
+  colField?: string;                         // 可选列交叉字段（唯一值上限 <= 200）
+  metrics: PivotMetric[];                    // 1 ~ 8 个并行度量指标
   preFilters?: Array<{ col: string; selectedValues: string[] }>;
   sortBy?: { kind: 'default' | 'row_asc' | 'row_desc' | 'metric_asc' | 'metric_desc'; metricId?: string };
   showRowTotals: boolean;
@@ -500,12 +705,12 @@ export interface PivotConfig {
 }
 
 export type DrillRowTarget =
-  | { kind: 'total' }                        // 行总计 / 右下角总计
-  | { kind: 'keys'; values: string[] };      // 1~3 级行维度精确取值（可含空串）
+  | { kind: 'total' }
+  | { kind: 'keys'; values: string[] };
 
 export type DrillColTarget =
-  | { kind: 'total' }                        // 无列维度或列总计
-  | { kind: 'value'; value: string };        // 交叉列精确取值（与总计严格区分，允许空串）
+  | { kind: 'total' }
+  | { kind: 'value'; value: string };
 
 export type RecipeStep =
   | { type: 'dedupe'; cols?: string[] }
@@ -527,21 +732,29 @@ export interface Recipe {
   version: 1;
   name: string;
   sourceHeaders: string[];
-  steps: RecipeStep[];                       // 仅单表可复用步骤；不含跨表操作与受控编辑 Overlay
+  steps: RecipeStep[];
 }
 
 export interface StepSummary {
   stepIndex: number;
   opType: RecipeStep['type'];
   label: string;
+  step: RecipeStep;
   rowsBefore: number;
   rowsAfter: number;
   colsBefore: number;
   colsAfter: number;
 }
 
+export interface SheetStepsState {
+  sheetId: string;
+  steps: StepSummary[];
+  workingSheetMeta: SheetMeta;               // 无步骤时即基表 SheetMeta，有步骤时为最新一步快照 SheetMeta
+  pivotSourceStepIndex?: number;             // 若末尾步骤为 pivot，记录其前序输入步号供原地重算透视
+}
+
 export interface CompareConfig {
-  keyCols: string[];
+  keyPairs: Array<{ baselineCol: string; targetCol: string }>;
   ignoreTrim: boolean;
   ignoreCase: boolean;
 }
@@ -549,8 +762,7 @@ export interface CompareConfig {
 export interface JoinConfig {
   kind: 'join';
   joinType: 'inner' | 'left' | 'right' | 'full';
-  leftKeys: string[];
-  rightKeys: string[];
+  keyPairs: Array<{ leftCol: string; rightCol: string }>;
   duplicateMode: 'first_match' | 'all_matches';
 }
 
@@ -560,62 +772,85 @@ export interface UnionConfig {
 }
 
 export interface DiffOrJoinSummary {
-  leftRows: number;
-  rightRows: number;
+  baselineRows: number;
+  targetRows: number;
   resultRows: number;
-  modified?: number;
-  added?: number;
-  removed?: number;
   unchanged?: number;
-  dupLeftKeys?: number;
-  dupRightKeys?: number;
+  modified?: number;
+  added?: number;                            // 仅对比表存在
+  removed?: number;                          // 仅基准表存在
+  dupBaselineKeys?: number;
+  dupTargetKeys?: number;
   emptyKeys?: number;
-  onlyLeftCols?: string[];
-  onlyRightCols?: string[];
+  onlyBaselineCols?: string[];
+  onlyTargetCols?: string[];
   duplicateRightSamples?: string[];
 }
 
+// ==================== 5. 图表、导出、矢量报表与统一错误契约 ====================
+export type PaletteTheme =
+  | 'business' | 'tech' | 'morandi' | 'sunset'
+  | 'ocean' | 'purple' | 'emerald' | 'amber';
+
 export interface ChartQueryConfig {
   chartType: 'line' | 'bar' | 'area' | 'pie' | 'scatter' | 'combo';
+  barStackMode?: 'grouped' | 'stacked' | 'percent_stacked';
   xField: string;
   series: Array<{
     yField: string;
     renderAs: 'bar' | 'line' | 'area' | 'pie' | 'scatter';
     yAxisIndex: 0 | 1;
-    agg?: 'none' | 'sum' | 'avg' | 'count';
+    agg?: 'none' | 'sum' | 'avg' | 'count' | 'max' | 'min';
   }>;
-  maxPoints: number;                         // 默认 2000，超限时走分组聚合或等距采样
+  maxPoints: number;                         // 默认 2000
 }
 
 export interface ChartSeriesPayload {
   categories: string[];
   series: Array<{ name: string; renderAs: string; yAxisIndex: 0 | 1; values: Array<number | null> }>;
   aggregatedOrSampled: boolean;
+  appliedStrategy: 'raw' | 'grouped_agg' | 'stride_sample';
   sourceRowCount: number;
 }
 
 export interface ExportOptions {
   csvDelimiter?: ',' | ';' | '\t' | '|';
   csvBom?: boolean;
+  csvEscapeFormulaPrefix?: boolean;          // 默认 false 严守 RL-01；用户显式勾选时对 = + - @ 前置单引号
   jsonPretty?: boolean;
+  xmlRootName?: string;                      // 默认 'Dataset'
+  xmlRowName?: string;                       // 默认 'Row'
   sqlTableName?: string;
   sqlIncludeDdl?: boolean;
+  sqlEmptyTextAsNull?: boolean;              // 默认 true 输出 NULL；false 时文本列空串输出 ''
+  sqlBatchSize?: number;                     // 默认 500 行/条 INSERT
   xlsxSheetNames?: Record<string, string>;
 }
 
 export interface ReportKpiItem {
+  id: string;
   label: string;
   sheetId: string;
+  useWorkingSteps?: boolean;
   col: string;
   agg: 'sum' | 'avg' | 'count' | 'max' | 'min';
-  unit?: string;
+  prefix?: string;
+  suffix?: string;
+}
+
+export interface ReportChartSource {
+  sheetId: string;
+  useWorkingSteps?: boolean;
+  queryConfig: ChartQueryConfig;
+  paletteTheme: PaletteTheme;
+  lightness: number;
 }
 
 export type ReportBlock =
-  | { id: string; type: 'header'; title: string; subtitle?: string; author?: string; department?: string; date?: string }
+  | { id: string; type: 'header'; title: string; subtitle?: string; author?: string; department?: string; date?: string; showDivider?: boolean }
   | { id: string; type: 'kpiRow'; items: ReportKpiItem[] }
-  | { id: string; type: 'chart'; title: string; svgContent: string; aspectRatio?: number }
-  | { id: string; type: 'summaryTable'; title: string; sheetId: string; cols: string[]; maxRows: number; valueMode: ValueMode }
+  | { id: string; type: 'chart'; title: string; chartSource?: ReportChartSource; svgContent: string; aspectRatio?: number }
+  | { id: string; type: 'summaryTable'; title: string; sheetId: string; useWorkingSteps?: boolean; cols: string[]; maxRows: number; valueMode: ValueMode }
   | { id: string; type: 'markdownNotes'; title?: string; markdown: string }
   | { id: string; type: 'pageBreak' };
 
@@ -625,407 +860,542 @@ export interface ReportDocumentSpec {
   showPageNumbers: boolean;
   blocks: ReportBlock[];
 }
+
+export type AppErrorCode =
+  | 'INVALID_INPUT' | 'FILE_TOO_LARGE' | 'ENCRYPTED_FILE'
+  | 'MALICIOUS_CONTENT' | 'EXPRESSION_ERROR' | 'MISSING_COLUMN'
+  | 'CANCELLED' | 'FILE_LOCKED' | 'PERMISSION_DENIED'
+  | 'IO_ERROR' | 'DB_ERROR';
+
+export interface AppErrorPayload {
+  code: AppErrorCode;
+  message: string;
+  detail?: Record<string, unknown>;
+}
 ```
 
-### 2.5 本地持久化介质分工
+### 2.6 本地持久化介质与生命周期分工
 
-| 存储介质 | 物理位置 | 持久化数据 | 容量与生命周期规则 |
+| 存储介质 | 物理路径 | 存储内容 | 容量配额与安全治理规则 |
 | :--- | :--- | :--- | :--- |
-| 本地 DuckDB 数据库 | `$APPDATA/com.zhanglx.tablesmith/workspace.duckdb` | 打开的数据源元数据、三通道工作表、稀疏格式/公式表、受控编辑日志、步骤快照、受信任的已授权导出目录白名单 | 关闭数据源即删表回收；超 `2 GB` 温和提示；Schema 升级前自动备份 `workspace.duckdb.bak` |
-| DuckDB 临时溢写目录 | `$APPDATA/com.zhanglx.tablesmith/tmp/` | 大表外部排序/聚合时的 Out-of-Core 临时块文件 | 应用启动与正常退出时自动清空残余临时块 |
-| WebView `localStorage` | 应用私有本地存储 | 纯 UI 外观偏好：`tablesmith_theme_mode`、`tablesmith_table_zoom`、`tablesmith_value_mode`、`tablesmith_recent_history`（上限 25 条元数据） | 严格限定纯 UI 偏好，严禁存入业务行数据或导出目录权限白名单 |
-| 处理步骤文件 | 用户选定导出目录 `*.tablesmith-steps.json` | `Recipe`（`version: 1`）单表可复用步骤 JSON | 按 UTF-8 无 BOM 落盘，加载时严格执行 Schema 与缺列校验 |
+| 工作区列式库 | `$APPDATA/com.zhanglx.tablesmith/workspace.duckdb` | 数据源元数据、三通道工作表、步骤快照、受信任授权导出目录白名单 | 关闭数据源实时 `DROP TABLE` + 按阈值 `CHECKPOINT`；体积 `> 2 GB` 温和提醒；启动完整性校验与损坏自动隔离重建 |
+| 外部计算溢写池 | `$APPDATA/com.zhanglx.tablesmith/tmp/` | 超出内存配额时外部归并排序与哈希分组临时块 | 应用启动及正常退出时自动清空目录 |
+| 本地环形诊断日志 | `$APPDATA/com.zhanglx.tablesmith/logs/tablesmith.log` | 启动环境、IPC 耗时指标、空间水位与错误码摘要 | 滚动上限 `5 MB × 3` 个文件；**绝对禁止写入单元格数据与明文敏感路径** |
+| WebView `localStorage` | 窗口本地存储 | 纯 UI 偏好：`theme_mode`、`sidebar_collapsed`、`table_zoom`、`value_mode`、`recent_history`（上限 25 条元数据） | 严禁存储任何业务行数据或用于权限判定的目录白名单 |
+| 可复用步骤文件 | 用户选定导出路径 `*.tablesmith-steps.json` | `Recipe`（`version: 1`）单表算子序列 JSON | UTF-8 无 BOM 编码，读取时强制大小限制（`≤ 5 MB`）与 Schema 校验 |
 
 ---
 
-## 3. Tauri 2.0 Rust IPC 完整契约表
+## 3. Tauri 2.0 IPC 通信协议、实时进度流与全量命令契约
 
-所有前后端通信统一经 Tauri `invoke` 触发，错误统一返回 `AppErrorPayload`。下表按 7 个功能域列出 V1.0 全部 **41 个强类型 IPC 命令**（1 行对应 1 命令），并发模式标注约定如下：
-- `W`：专用写连接串行提交（耗时写入同步登记 `CancellationToken` 与写连接 `InterruptHandle`）；
-- `R`：`Connection::try_clone()` 独立短生命周期读连接并发执行；
-- `RW`：先在独立读连接执行重计算（可精准取消），再经专用写连接短事务注册临时视图表；
-- `FS`：受限作用域文件系统或操作系统原生资源管理器调用（`R+FS` 表示流式读库并防覆盖落盘，`W+FS` 表示原生目录选择并持久化受信任目录白名单）。
+### 3.1 IPC 传输协议与实时进度流规范
 
-| 域 | 命令名 | 并发 | 入参 | 返回值 | 安全校验与核心说明 |
-| :--- | :--- | :---: | :--- | :--- | :--- |
-| **工作区与导入** | `workspace_init` | `W` | `()` | `WorkspaceSnapshot` | 打开或初始化 `workspace.duckdb`，清理孤立 `temp_views`，秒级恢复元数据与磁盘体积 |
-| | `workspace_set_active` | `W` | `{ activeDatasetIndex: number, activeSheetIndex: number }` | `()` | 持久化当前激活数据源与工作表索引至 `workspace_meta` |
-| | `import_file_to_workspace` | `W` | `{ path: string, taskId: string }` | `ImportOutcomePayload` | 15 种扩展名白名单、≤ 200 MB 大小与加密/恶意特征拦截；原生入库并返回 `workspaceBytes` 或返回兜底/补公式指示 |
-| | `import_raw_workbook` | `W` | `{ fileName: string, fileType: string, workbook: RawWorkbook, taskId: string, sessionId?: string, chunkIndex?: number, isLastChunk?: boolean }` | `{ sessionId: string, dataset?: DatasetMeta, workspaceBytes?: number }` | 接收剪贴板（≤ 20 MB）或 SheetJS 兜底网格；近 200 MB 按 50,000 行分片追加，末片原子提交并返回 `dataset` 与 `workspaceBytes` |
-| | `read_file_bytes` | `FS` | `{ path: string }` | `tauri::ipc::Response`（`ArrayBuffer`） | 仅允许电子表格白名单扩展名且 ≤ 200 MB，用于 SheetJS 兜底解析及 xls/xlsb 稀疏公式提取 |
-| | `append_sheet_formulas` | `W` | `{ datasetId: string, patches: Array<{ sheetIndex: number, formulas: Array<[number, number, string]> }> }` | `{ updatedCount: number }` | 校验 `datasetId` 合法性，将 xls/xlsb 提取的稀疏公式批量回写至对应 `m_<sheet_id>` 并更新 `has_formulas` |
-| | `dataset_remove` | `W` | `{ datasetId: string }` | `{ workspaceBytes: number }` | 事务级 `DROP` 主表、伴生表、覆写表、步骤快照表及关联 `temp_views`，按需 `CHECKPOINT` 并返回最新空间占用 |
-| | `workspace_vacuum` | `W` | `()` | `{ workspaceBytes: number }` | 手动执行 `CHECKPOINT` 与临时溢写目录清理，返回最新工作区占用字节数 |
-| **分页、检索与复制** | `query_sheet_page` | `R` | `{ sheetId: string, startRow: number, endRow: number, sortModel: SortSpec[], filterModel: ColumnFilterSpec[], valueMode: ValueMode, useWorkingSteps?: boolean, taskId: string }` | `{ rows: PageRow[], totalRows: number, filteredRows: number }` | 参数化查询（支持正式表、`temp_views` 及 `useWorkingSteps=true` 时的未提交步骤预览），叠加 `active` 覆写与稀疏 `m_` |
-| | `query_column_distinct_values` | `R` | `{ sheetId: string, colIdx: number, search?: string, limit: number, valueMode: ValueMode, useWorkingSteps?: boolean, taskId: string }` | `{ values: string[], totalDistinct: number, truncated: boolean }` | 后端分页返回指定列去重取值，支撑列头筛选弹层与多值透视切片器的关键字搜索与多选 |
-| | `search_sheet` | `R` | `{ sheetId: string, query: string, colIdx?: number, caseSensitive: boolean, exact: boolean, sortModel?: SortSpec[], filterModel?: ColumnFilterSpec[], valueMode: ValueMode, useWorkingSteps?: boolean, limit: number, taskId: string }` | `{ totalMatches: number, hits: Array<{ rowIndex: number, rowId: number, colIdx: number }> }` | 在与当前排序/筛选一致的视图序上执行 DuckDB 向量化检索，返回可视行序 `rowIndex`（用于滚屏定位）与稳定 `rowId`（用于高亮/纠错） |
-| | `copy_sheet_range` | `R` | `{ sheetId: string, rowIds?: number[], range?: { r1: number, c1: number, r2: number, c2: number }, colIndices: number[], sortModel?: SortSpec[], filterModel?: ColumnFilterSpec[], valueMode: ValueMode, includeHeaders: boolean, useWorkingSteps?: boolean, taskId: string }` | `{ tsv: string, stats: { count: number, numericCount: number, sum: number, avg: number } }` | 后端按与当前排序/筛选一致的视图序对逻辑选区（含跨虚拟块选区）生成标准 TSV 与状态栏快速汇总统计 |
-| **体检与受控纠错** | `run_health_check` | `R` | `{ sheetId: string, taskId: string }` | `HealthReport` | 纯只读向量化扫描 11 类缺陷（含报表小标题行豁免）并为 7 类可修复项生成 `suggestedStep` |
-| | `apply_cell_edit` | `W` | `{ sheetId: string, rowId: number, colIdx: number, newValue: string }` | `{ edit: CellEditActionResult, editCount: number }` | 将该表 `undone` 置 `discarded`，插入 `active` 覆写并同步计算 `new_num`/`new_date` |
-| | `undo_cell_edit` | `W` | `{ sheetId: string }` | `{ undoneEdit: CellEditActionResult \| null, editCount: number }` | 将 `status = 'active'` 中最大 `edit_id` 置 `'undone'` |
-| | `redo_cell_edit` | `W` | `{ sheetId: string }` | `{ redoneEdit: CellEditActionResult \| null, editCount: number }` | 将 `status = 'undone'` 中最小 `edit_id` 恢复 `'active'` |
-| | `restore_cell_original` | `W` | `{ sheetId: string, rowId: number, colIdx: number }` | `{ restoredCount: number, editCount: number }` | 将目标格全部 `active`/`undone` 置 `'discarded'`，自动恢复原公式与显示文本 |
-| | `clear_all_cell_edits` | `W` | `{ sheetId: string }` | `{ clearedCount: number }` | 将整表全部 `active`/`undone` 置 `'discarded'`（前端须二次确认） |
-| | `list_cell_edits` | `R` | `{ sheetId: string }` | `CellEditRecord[]` | 按最新 `editedAt DESC` 返回所有存在 `active` 覆写的唯一单元格清单 |
-| **加工、表达式与透视** | `preview_expression` | `R` | `{ sheetId: string, expr: string, sampleSize: number, useWorkingSteps?: boolean }` | `{ ok: boolean, samples?: string[], error?: AppErrorPayload }` | 白名单 AST 语法与列名校验 + 前 `sampleSize`（默认 5）行实时求值预览 |
-| | `apply_step` | `W` | `{ sheetId: string, step: RecipeStep, taskId: string }` | `{ stepSummary: StepSummary, nextSheetMeta: SheetMeta }` | 在 DuckDB 中物化单步操作并将快照表及列元信息写入 `sheet_steps` |
-| | `replay_recipe` | `W` | `{ sheetId: string, steps: RecipeStep[], taskId: string }` | `{ stepSummaries: StepSummary[], nextSheetMeta: SheetMeta }` | 先全链静态缺列预检（原子阻断），再按序执行全部步骤并返回逐步汇总 |
-| | `read_recipe_file` | `FS` | `{ path: string }` | `Recipe` | 仅允许 `.tablesmith-steps.json` 且 ≤ 5 MB；校验 `version: 1` 与每步参数合法性，损坏精确报错 |
-| | `undo_step` | `W` | `{ sheetId: string }` | `{ undoneStep: StepSummary \| null, currentSheetMeta: SheetMeta }` | 撤销步骤链最后一步、删除该步快照并依据上一步 `sheet_steps`（或原 `sheets`）精确恢复列元信息 |
-| | `reset_steps` | `W` | `{ sheetId: string }` | `{ currentSheetMeta: SheetMeta }` | 清空当前表全部未提交步骤快照并退回源表状态 |
-| | `commit_steps_to_sheet` | `W` | `{ sheetId: string }` | `{ committedSheetMeta: SheetMeta }` | 单事务以最新步骤快照替换 `s_<sheet_id>`、同步迁移/清理 `m_<sheet_id>`、**清空 `e_<sheet_id>`（`editCount` 归零防行号错位）**并清除 `sheet_steps`（前端须二次确认，磁盘源文件永不修改） |
-| | `pivot_drill_detail` | `RW` | `{ sourceSheetId: string, sourceStepIndex?: number, pivotConfig: PivotConfig, rowTarget: DrillRowTarget, colTarget: DrillColTarget, taskId: string }` | `{ label: string, resultSheet: SheetMeta }` | 基于 `pivotSource`（基表或指定 `sourceStepIndex` 快照）按确定性过滤谓词与 `__row_id ASC` 构建只读下钻临时视图，返回完整 `SheetMeta` |
-| | `save_result_as_sheet` | `W` | `{ source: { kind: 'temp'; tempSheetId: string } \| { kind: 'workingSteps'; sheetId: string }, targetDatasetId: string, sheetName: string }` | `{ newSheetMeta: SheetMeta }` | 将 `temp_views`（下钻明细/对比/关联结果）或当前未提交加工/透视步骤快照持久化为目标数据源下的独立工作表 |
-| | `close_temp_sheet` | `W` | `{ tempSheetId: string }` | `()` | 销毁指定 `temp_views` 物理表并注销登记 |
-| **对比、关联与图表** | `compare_sheets` | `RW` | `{ leftSheetId: string, rightSheetId: string, config: CompareConfig, taskId: string }` | `{ summary: DiffOrJoinSummary, resultSheet: SheetMeta }` | 引擎级 `FULL OUTER JOIN` 差异对比，返回结构化统计与带完整列元信息的差异临时表 |
-| | `join_or_union_sheets` | `RW` | `{ leftSheetId: string, rightSheetIds: string[], config: JoinConfig \| UnionConfig, taskId: string }` | `{ summary: DiffOrJoinSummary, resultSheet: SheetMeta }` | 引擎级 4 类标准 JOIN（支持 `first_match` / `all_matches`）与多表 Union，返回完整 `SheetMeta` |
-| | `query_chart_series` | `R` | `{ sheetId: string, config: ChartQueryConfig, useWorkingSteps?: boolean, taskId: string }` | `ChartSeriesPayload` | 后端按 X 轴分组聚合或等距采样至 ≤ `maxPoints`（2,000），空白/非数值保留 `null` |
-| | `query_kpi_metrics` | `R` | `{ items: ReportKpiItem[], taskId: string }` | `{ results: Array<{ value: number \| null, display: string }> }` | 批量计算报表画布 `kpiRow` 各指标卡的实时聚合数值与展示文本 |
-| **导出与文件安全** | `pick_export_dir` | `W+FS` | `()` | `{ dirPath: string \| null }` | 由受信任 Rust 侧唤起系统原生文件夹选择框，选中后直接登记入 `workspace_meta.last_export_dir` 与 `authorized_export_dirs` |
-| | `export_dataset` | `R+FS` | `{ sheetIds: string[], format: 'xlsx' \| 'csv' \| 'json' \| 'xml' \| 'yaml' \| 'sql', targetPath: string, valueMode: ValueMode, options: ExportOptions, useWorkingSteps?: boolean, taskId: string }` | `{ savedPath: string, bytesWritten: number }` | 校验目标目录属于受信任授权白名单、清洗文件名并调 `get_unique_filepath` 防覆盖，后端流式写出（支持多 Sheet `.xlsx` 与 SQL DDL） |
-| | `export_vector_pdf` | `R+FS` | `{ reportSpec: ReportDocumentSpec, targetPath: string, taskId: string }` | `{ savedPath: string, pageCount: number }` | 从 DuckDB 拉取 KPI/摘要表数据，经安全转义编译为 Typst 输出多页原生矢量 PDF 并防覆盖落盘 |
-| | `save_file` | `FS` | `{ path: string, content: string }` | `{ savedPath: string }` | 仅允许受控文本导出扩展名（`.tablesmith-steps.json` / `.svg`），校验导出目录范围、文件名清洗并通过 `get_unique_filepath` 防覆盖落盘 |
-| | `save_binary_file` | `FS` | `{ path: string, data: number[] }` | `{ savedPath: string }` | 仅允许受控二进制导出扩展名（`.png`），校验导出目录范围、文件名清洗并通过 `get_unique_filepath` 防覆盖落盘 |
-| | `get_unique_filepath` | `FS` | `{ path: string }` | `string` | 跨平台 `PathBuf` 同名探测与 `(1)` / `(2)` 智能递增，避免 `(1) (1)` 与静默覆盖，上限 10,000 次 |
-| | `show_in_folder` | `FS` | `{ path: string }` | `()` | 校验文件真实存在后，Windows 调 `explorer /select,`，macOS 调 `open -R` |
-| **任务控制** | `cancel_task` | `R` | `{ taskId: string }` | `boolean` | 精准触发对应 `taskId` 的 `CancellationToken` 与所属连接 `InterruptHandle::interrupt()`（未登记则写入短期预取消表防竞态） |
+1. **流式进度推送（`tauri::ipc::Channel<TaskProgressPayload>`）**：所有耗时可能超过 `300 ms` 的导入、加工物化、体检、对比关联与导出命令，均接收一个可选或必选的 Tauri 2 原生类型化 `Channel<TaskProgressPayload>` 参数 `onProgress`。Rust 工作线程每处理 `10,000` 行（或状态阶段切换且距上次推送 `≥ 80 ms` 节流）推送一次实时行数与阶段描述，彻底杜绝无反馈假死感。
+2. **零膨胀二进制传输**：
+   - Rust 向前端返回兜底文件字节流（`read_file_bytes`）直接返回 `tauri::ipc::Response::new(Vec<u8>)`，前端直接收到原生 `ArrayBuffer`；
+   - 前端向 Rust 提交 2x 高清 PNG 图表字节流（`save_binary_file`）采用 Tauri 2 二进制请求体（`Uint8Array` + 头部路径元数据 `x-target-path`），严禁将二进制字节序列化为 JSON `number[]` 数组，消除 4 倍序列化体积膨胀。
+3. **并发访问分类标记**：
+   - `W`：获取专用写连接 `Mutex<Connection>` 串行执行 ACID 事务（长写任务同步注册取消令牌与写连接 `InterruptHandle`）；
+   - `R`：克隆独立短生命周期读连接 `Connection::try_clone()` 无锁并发执行；
+   - `RW`：重计算段在独立读连接并发运行（支持无损取消），结果落表注册阶段进入毫秒级短写事务；
+   - `FS`：受控文件系统或系统资源管理器操作。
+
+### 3.2 七大功能域全量 43 个强类型 IPC 命令详表
+
+| 域 | 序号 | 命令名称 | 并发 | 请求入参（`camelCase`） | 成功返回值 | 前置安全校验与核心职责 |
+| :--- | :---: | :--- | :---: | :--- | :--- | :--- |
+| **1. 工作区管理** | 1 | `workspace_init` | `W` | `()` | `WorkspaceSnapshot` | 打开/自愈数据库、清理孤立 `temp_views` 与 `tmp/`，秒级返回工作区元数据与磁盘字节数 |
+| | 2 | `workspace_set_active` | `W` | `{ activeDatasetIndex: number, activeSheetIndex: number }` | `()` | 校验索引越界并更新 `workspace_meta` 激活位置 |
+| | 3 | `dataset_remove` | `W` | `{ datasetId: string }` | `{ workspaceBytes: number }` | 事务级 `DROP` 该数据源全部 `s_`、`m_`、`e_`、步骤快照与关联 `temp_views`，按需 `CHECKPOINT` |
+| | 4 | `workspace_vacuum` | `W` | `()` | `{ workspaceBytes: number }` | 执行 `FORCE CHECKPOINT` 压缩空闲页并清理溢写目录，返回最新体积 |
+| **2. 多源保真导入** | 5 | `import_file_to_workspace` | `W` | `{ path: string, taskId: string, onProgress: Channel<TaskProgressPayload> }` | `ImportOutcomePayload` | 校验 15 种白名单扩展名、`≤ 200 MB`、共享只读打开、ZIP 解压 `≤ 1 GB`、加密头与恶意结构拦截，流式入库三通道表 |
+| | 6 | `import_clipboard_text` | `W` | `{ text: string, html?: string, taskId: string, onProgress: Channel<TaskProgressPayload> }` | `{ dataset: DatasetMeta, workspaceBytes: number }` | 校验总大小 `≤ 20 MB`，优先走 Rust HTML 纯文本表格保真解析，否则走分隔符解析并入库 |
+| | 7 | `read_file_bytes` | `FS` | `{ path: string }` | `tauri::ipc::Response`（`ArrayBuffer`） | 仅放行电子表格白名单扩展名且 `≤ 200 MB`；**若文件为 ZIP 容器强制先经 `BoundedZipReader` 预检总解压 `≤ 1 GB` / 单流 `≤ 512 MB`**，严防压缩炸弹流入隔离 Worker |
+| | 8 | `import_raw_workbook` | `W` | `{ fileName: string, fileType: string, workbook: RawWorkbook, taskId: string, sessionId?: string, chunkIndex?: number, isLastChunk?: boolean }` | `{ sessionId: string, dataset?: DatasetMeta, workspaceBytes?: number }` | 校验单表 `≤ 1,024` 列与 `≤ 5,000,000` 行；支持 `50,000` 行分片追加，末片原子提交注册元数据 |
+| | 9 | `append_sheet_formulas` | `W` | `{ datasetId: string, patches: Array<{ sheetIndex: number, formulas: Array<[number, number, string]> }> }` | `{ updatedCount: number }` | 校验坐标合法性，批量补写 `xls`/`xlsb` 稀疏公式至 `m_<sheet_id>` 并更新 `has_formulas` |
+| **3. 虚拟看表与检索复制** | 10 | `query_sheet_page` | `R` | `{ sheetId: string, startRow: number, endRow: number, sortModel: SortSpec[], filterModel: ColumnFilterSpec[], valueMode: ValueMode, useWorkingSteps?: boolean, taskId: string }` | `{ rows: PageRow[], totalRows: number, filteredRows: number }` | 单页限制 `endRow - startRow <= 500`；参数化筛选排序、透明叠加 `active` 覆写与稀疏 `m_` |
+| | 11 | `query_column_distinct_values` | `R` | `{ sheetId: string, colIdx: number, search?: string, limit: number, valueMode: ValueMode, useWorkingSteps?: boolean, taskId: string }` | `{ values: string[], totalDistinct: number, truncated: boolean }` | 参数化查询指定列去重取值（`limit <= 2000`），支撑列头多选筛选与透视无截断切片器搜索 |
+| | 12 | `search_sheet` | `R` | `{ sheetId: string, query: string, colIdx?: number, caseSensitive: boolean, exact: boolean, sortModel: SortSpec[], filterModel: ColumnFilterSpec[], filterValueMode: ValueMode, searchValueMode: ValueMode, useWorkingSteps?: boolean, limit: number, taskId: string }` | `{ totalMatches: number, hits: Array<{ rowIndex: number, rowId: number, colIdx: number }> }` | `filterValueMode` 保障列头筛选行集与主表一致，`searchValueMode` 独立支撑搜索条「按原始值匹配」开关，返回可视 `rowIndex` 与物理 `rowId`（`limit <= 10000`） |
+| | 13 | `copy_sheet_range` | `R` | `{ sheetId: string, range: { r1: number, c1: number, r2: number, c2: number }, colIndices: number[], sortModel: SortSpec[], filterModel: ColumnFilterSpec[], valueMode: ValueMode, includeHeaders: boolean, statsOnly?: boolean, useWorkingSteps?: boolean, taskId: string }` | `{ tsv?: string, statsTruncated: boolean, stats: { count: number, numericCount: number, sum: number, avg: number } }` | 快算窗口 `200,000` 格（超限 `statsTruncated=true`）；复制时限制 `≤ 200,000` 行且 `≤ 32 MB` UTF-8 体积，Kahan `FSUM` 精确汇总并输出 Excel 规范 TSV |
+| **4. 体检与受控纠错** | 14 | `run_health_check` | `R` | `{ sheetId: string, taskId: string, onProgress: Channel<TaskProgressPayload> }` | `HealthReport` | 纯只读向量化扫描 11 类规则（含报表内嵌小标题行豁免）并返回 7 类一键修复步骤模板 |
+| | 15 | `apply_cell_edit` | `W` | `{ sheetId: string, rowId: number, colIdx: number, newValue: string, taskId?: string, onProgress?: Channel<TaskProgressPayload> }` | `{ edit: CellEditActionResult \| null, editCount: number, stepCount: number, stepReplayWarning?: string }` | 先独立提交 `active` 覆写事务；若存在 `sheet_steps` 则重放刷新快照链，若第 `k` 步失效则截断删除 `>= k` 失效快照并返回 `stepReplayWarning`（绝不回滚源表编辑） |
+| | 16 | `undo_cell_edit` | `W` | `{ sheetId: string, taskId?: string, onProgress?: Channel<TaskProgressPayload> }` | `{ undoneEdit: CellEditActionResult \| null, editCount: number, stepCount: number, stepReplayWarning?: string }` | 独立提交最新 `active` 转 `undone` 事务；若存在 `sheet_steps` 按同规则重放刷新或截断告警 |
+| | 17 | `redo_cell_edit` | `W` | `{ sheetId: string, taskId?: string, onProgress?: Channel<TaskProgressPayload> }` | `{ redoneEdit: CellEditActionResult \| null, editCount: number, stepCount: number, stepReplayWarning?: string }` | 独立提交最早 `undone` 转 `active` 事务；若存在 `sheet_steps` 按同规则重放刷新或截断告警 |
+| | 18 | `restore_cell_original` | `W` | `{ sheetId: string, rowId: number, colIdx: number, taskId?: string, onProgress?: Channel<TaskProgressPayload> }` | `{ restoredCount: number, editCount: number, stepCount: number, stepReplayWarning?: string }` | 独立提交目标格覆写置 `discarded` 事务并恢复原格式/公式；若存在 `sheet_steps` 同步重放刷新或截断告警 |
+| | 19 | `clear_all_cell_edits` | `W` | `{ sheetId: string, taskId?: string, onProgress?: Channel<TaskProgressPayload> }` | `{ clearedCount: number, stepCount: number, stepReplayWarning?: string }` | 独立提交整表覆写置 `discarded` 事务（前端必经二次确认）；若存在 `sheet_steps` 同步重放刷新或截断告警 |
+| | 20 | `list_cell_edits` | `R` | `{ sheetId: string }` | `CellEditRecord[]` | 按最新修改时间倒序返回当前所有存在 `active` 覆写的唯一单元格审计明细 |
+| **5. 加工、AST、透视与步骤** | 21 | `get_sheet_steps` | `R` | `{ sheetId: string }` | `SheetStepsState` | 读取指定工作表当前持久化的未提交步骤链摘要、最新快照 `SheetMeta` 与 `pivotSourceStepIndex` |
+| | 22 | `preview_expression` | `R` | `{ sheetId: string, expr: string, sampleSize: number, useWorkingSteps?: boolean }` | `{ ok: boolean, samples?: string[], error?: AppErrorPayload }` | 执行 AST 词法/语法/27 函数白名单校验，并对前 `sampleSize`（默认 5）行实时求值预览 |
+| | 23 | `apply_step` | `W` | `{ sheetId: string, step: RecipeStep, replaceLastPivot?: boolean, taskId: string, onProgress: Channel<TaskProgressPayload> }` | `SheetStepsState` | 物化单步算子至快照表（若 `replaceLastPivot` 且末步为 `pivot` 则基于 `pivotSource` 原子替换末步） |
+| | 24 | `undo_step` | `W` | `{ sheetId: string }` | `SheetStepsState` | 销毁最后一步快照表并精确回退至上一步（或源表）状态 |
+| | 25 | `reset_steps` | `W` | `{ sheetId: string }` | `SheetStepsState` | 销毁当前表全部未提交步骤快照并退回源表状态 |
+| | 26 | `commit_steps_to_sheet` | `W` | `{ sheetId: string }` | `{ committedSheetMeta: SheetMeta }` | 单事务以最新步骤快照替换 `s_`/`m_`、清空 `pivot_col_meta`、清空基于旧行号的 `e_`（`editCount = 0`）并清空 `sheet_steps` |
+| | 27 | `read_recipe_file` | `FS` | `{ path: string }` | `Recipe` | 校验扩展名 `.tablesmith-steps.json` 且 `<= 5 MB`，严格验证 `version: 1` 与每步参数结构 |
+| | 28 | `replay_recipe` | `W` | `{ sheetId: string, steps: RecipeStep[], taskId: string, onProgress: Channel<TaskProgressPayload> }` | `SheetStepsState` | 先执行全链静态列名演化预检（缺列返 `MISSING_COLUMN`、列重名冲突返 `INVALID_INPUT`，零改动阻断），通过后顺序执行全部步骤 |
+| | 29 | `pivot_drill_detail` | `RW` | `{ sourceSheetId: string, sourceStepIndex?: number, pivotConfig: PivotConfig, rowTarget: DrillRowTarget, colTarget: DrillColTarget, taskId: string }` | `{ label: string, resultSheet: SheetMeta }` | 在 `pivotSource` 上按精确谓词筛选匹配源行（严格隔离空串维度桶与总计），按 `__row_id ASC` 注册 `temp_views` |
+| | 30 | `save_result_as_sheet` | `W` | `{ source: { kind: 'temp'; tempSheetId: string } \| { kind: 'workingSteps'; sheetId: string }, targetDatasetId: string, sheetName: string }` | `{ newSheetMeta: SheetMeta }` | 将临时视图或当前步骤链快照深拷贝注册为目标数据源下的独立静态工作表（解除 `pivotCols` 下钻绑定） |
+| | 31 | `close_temp_sheet` | `W` | `{ tempSheetId: string }` | `()` | 销毁指定 `temp_views` 物理表与稀疏元数据表 |
+| **6. 跨表对比、关联与图表** | 32 | `compare_sheets` | `RW` | `{ baselineSheetId: string, targetSheetId: string, config: CompareConfig, taskId: string, onProgress: Channel<TaskProgressPayload> }` | `{ summary: DiffOrJoinSummary, resultSheet: SheetMeta }` | 引擎级规范化键窗口去重 + `FULL OUTER JOIN` 差异比对，注册差异临时视图表 |
+| | 33 | `join_or_union_sheets` | `RW` | `{ leftSheetId: string, rightSheetIds: string[], config: JoinConfig \| UnionConfig, taskId: string, onProgress: Channel<TaskProgressPayload> }` | `{ summary: DiffOrJoinSummary, resultSheet: SheetMeta }` | 执行 4 类 JOIN（任一配对键为空不匹配，含首条匹配与全展开双模式，防 500 万行爆炸）或多表 Union |
+| | 34 | `query_chart_series` | `R` | `{ sheetId: string, config: ChartQueryConfig, useWorkingSteps?: boolean, taskId: string }` | `ChartSeriesPayload` | 后端按 X 轴分组聚合或等距采样至 `<= maxPoints`（2,000），缺失/非数值格输出 `null` |
+| | 35 | `query_kpi_metrics` | `R` | `{ items: ReportKpiItem[], taskId: string }` | `{ results: Array<{ id: string, value: number \| null, display: string }> }` | 支持按卡片 `useWorkingSteps` 批量向量化计算报告画布 `kpiRow` 各指标卡聚合值并拼接前后缀 |
+| **7. 安全导出与任务控制** | 36 | `pick_export_dir` | `W+FS` | `()` | `{ dirPath: string \| null }` | 由 Rust 唤起原生文件夹选择框，将规范化真实路径写入 `workspace_meta.authorized_export_dirs` |
+| | 37 | `export_dataset` | `R+FS` | `{ sheetIds: string[], format: 'xlsx' \| 'csv' \| 'json' \| 'xml' \| 'yaml' \| 'sql', targetPath: string, valueMode: ValueMode, options: ExportOptions, useWorkingSteps?: boolean, taskId: string, onProgress: Channel<TaskProgressPayload> }` | `{ savedPath: string, bytesWritten: number }` | 校验受信任目录白名单与防符号链接逃逸、清洗文件名、防覆盖递增、流式写出临时文件后原子重命名 |
+| | 38 | `export_vector_pdf` | `R+FS` | `{ reportSpec: ReportDocumentSpec, targetPath?: string, printPreview?: boolean, taskId: string, onProgress: Channel<TaskProgressPayload> }` | `{ savedPath: string, pageCount: number }` | 拉取 KPI 与摘要表数据编译原生矢量 PDF；当 `printPreview=true` 时落盘至 `$APPDATA/tmp/` 并唤起系统原生打印面板，确保打印与导出 PDF 分页 100% 一致 |
+| | 39 | `save_text_artifact` | `FS` | `{ targetPath: string, content: string }` | `{ savedPath: string }` | 仅放行 `.tablesmith-steps.json` 与 `.svg`（上限 `20 MB`），执行目录白名单与防覆盖原子落盘 |
+| | 40 | `save_binary_file` | `FS` | 二进制请求体 `Uint8Array` + 头部 `x-target-path` | `{ savedPath: string }` | 仅放行 `.png`（上限 `50 MB`）且校验 PNG 文件魔数 `\x89PNG\r\n\x1a\n`，防覆盖原子落盘 |
+| | 41 | `get_unique_filepath` | `FS` | `{ path: string }` | `string` | 预览计算防覆盖递增后的目标路径（`name (1).ext`，探测上限 10,000 次） |
+| | 42 | `show_in_folder` | `FS` | `{ path: string }` | `()` | 校验文件真实存在后，Windows 调 `explorer.exe /select,`（参数隔离传递非拼接 shell），macOS 调 `open -R` |
+| | 43 | `cancel_task` | `R` | `{ taskId: string }` | `boolean` | 命中运行中任务立即触发中断，未登记任务记入 `cancelled_before_register` 预取消表，两种情况均返回 `true` |
 
 ---
 
-## 4. 五大核心子系统详细设计
+## 4. 核心后端子系统算法与工程设计
 
-### 4.1 统一双路径导入与流式入库引擎
+### 4.1 多源保真导入管线、ECMA-376 格式器与表头规整器
 
 ```mermaid
 sequenceDiagram
-    participant U as 用户 (拖放/选择/粘贴)
+    participant U as 用户 (选择/拖放/粘贴)
     participant FE as React / useFileImport
-    participant RS as Rust commands & import
-    participant SJ as SheetJS Worker (仅 ods / 异常xlsb / 公式补读)
-    participant DB as 嵌入式 DuckDB (写连接)
+    participant RS as Rust import & security
+    participant WK as 隔离 Worker (仅罕见兜底/xls公式补读)
+    participant DB as DuckDB 专用写连接
 
-    U->>FE: 选择或拖入多文件
-    FE->>FE: 生成唯一 taskId 并初始化进度条
-    loop 逐文件隔离处理 (单文件失败不阻断其余文件)
-        FE->>RS: invoke("import_file_to_workspace", { path, taskId })
-        RS->>RS: 扩展名白名单 + 大小 <= 200MB + 加密头与恶意特征拦截
-        alt 原生 Rust 路径 (xlsx/xlsm/xlsb/xls[含伪HTML]/csv/tsv/txt/json/jsonl/ndjson/yaml/yml/xml/xsd)
-            RS->>RS: calamine / 格式与公式解析 / 编码探测 / 保真文本解析 / 表头与分块规整
-            RS->>DB: DuckDB Appender 每 10,000 行批量提交 s_表 + 稀疏 m_表 (逐批查取消令牌)
-            DB-->>RS: 提交事务并返回 DatasetMeta + workspaceBytes
-            RS-->>FE: { kind: "imported", dataset, workspaceBytes }
-        else SheetJS 兜底路径 (ods 或 calamine 不支持的二进制容器)
-            RS-->>FE: { kind: "needsFallback", fileName, fileType, reason }
-            FE->>RS: invoke("read_file_bytes", { path })
-            FE->>SJ: Worker 解析为标准 RawWorkbook (近 200MB 按 50,000 行分片)
-            FE->>RS: invoke("import_raw_workbook", { ..., sessionId, chunkIndex, isLastChunk })
-            RS->>DB: 写入三通道表并在末片原子提交
-            RS-->>FE: { sessionId, dataset, workspaceBytes }
-        else xls / xlsb 稀疏公式补充 (见 ADR-04)
+    U->>FE: 触发单文件/批量文件或剪贴板导入
+    FE->>FE: 分配 taskId + 创建 Channel<TaskProgressPayload>
+    FE->>RS: invoke("import_file_to_workspace", { path, taskId, onProgress })
+    RS->>RS: 扩展名白名单 + 文件 <=200MB + 共享只读句柄 + 加密头嗅探
+    alt 主路径: Rust 原生流式解析 (xlsx/xlsm/xlsb/xls[BIFF+伪HTML+XML]/ods/csv/tsv/txt/json/jsonl/ndjson/yaml/yml/xml/xsd)
+        RS->>RS: BoundedReader(ZIP<=1GB) + 5级编码探测 + 保真解析 + ECMA-376格式渲染 + 表头与多块规整
+        RS->>DB: 校验列数<=1024 / 行数<=500万, Appender 每10,000行写入 s_与稀疏 m_ 并推送进度
+        DB-->>RS: ACID 事务提交返回 DatasetMeta + workspaceBytes
+        alt xls / xlsb 含待补读复杂公式 (formulasPending == true)
             RS-->>FE: { kind: "needsFormulaBytes", dataset, workspaceBytes }
             FE->>RS: invoke("read_file_bytes", { path })
-            FE->>SJ: 提取稀疏公式坐标 [row, col, formula]
+            FE->>WK: 仅提取稀疏公式坐标 [row, col, formula]
             FE->>RS: invoke("append_sheet_formulas", { datasetId, patches })
-            RS->>DB: 批量补写 m_表并置 has_formulas = true
+        else 常规直接完成
+            RS-->>FE: { kind: "imported", dataset, workspaceBytes }
         end
+    else 罕见非标容器兜底路径
+        RS-->>FE: { kind: "needsFallback", fileName, fileType, reason }
+        FE->>RS: invoke("read_file_bytes", { path })
+        FE->>WK: SheetJS 解析并按 50,000 行分片发送 RawWorkbook
+        FE->>RS: invoke("import_raw_workbook", { ..., sessionId, chunkIndex, isLastChunk })
+        RS->>DB: 流式写入并在末片原子提交
+        RS-->>FE: { sessionId, dataset, workspaceBytes }
     end
-    FE->>FE: 刷新 Zustand 元数据并展示导入说明或错误 Toast
 ```
 
-- **双路径一致性防回归**：原生 Rust 读取器与 SheetJS 兜底读取器严格产出同一套 `RawWorkbook` / `GridCell` 中间契约并进入同一规整逻辑，由 `parity.test.ts` 与 23 份难点语料单测逐格校验表名、列名、行数与原始值零偏差。
-- **解析器安全限流实现**：
-  - **JSON**：流式状态机解析器直接切片保留数字原文（超长整数 > $2^{53}$、尾随零、科学计数法）与对象键序；维护显式嵌套计数器，深度 > `512` 立即返回 `MALICIOUS_CONTENT`；
-  - **YAML**：禁用隐式类型转换（`failsafe` 标量语义），在展开别名引用时实时累计展开节点计数，超出 `200,000 + text.len() × 20` 立即中止；
-  - **XML / XSD**：词法扫描期遇 `DOCTYPE` 含 `SYSTEM` / `PUBLIC` 立即拒绝；内部 DTD 实体展开同样计入节点预算上限；数字字符引用按 Unicode 码点安全解码。
-- **超大兜底文件分片机制**：对于接近 `200 MB` 的 `.ods` 或罕见二进制兜底文件，Worker 按每批 `50,000` 行分片发送 `import_raw_workbook`（携带同一 `sessionId`、递增 `chunkIndex` 及末片标志 `isLastChunk: true`），后端流式追加至暂存表，末片提交注册元数据；中途取消或报错时自动销毁暂存表，杜绝前端/IPC 双份巨型内存峰值。
-
-### 4.2 百万行虚拟表格、参数化查询引擎、搜索与选区复制
-
-```mermaid
-sequenceDiagram
-    participant AG as AG Grid 33 Community (infinite)
-    participant FE as DataTable.tsx
-    participant RS as Rust query_sheet_page
-    participant DB as DuckDB 独立读连接 (s_表 + m_表 + e_表)
-
-    AG->>FE: getRows({ startRow: 2000, endRow: 2200, sortModel, filterModel })
-    FE->>RS: invoke("query_sheet_page", { sheetId, ..., taskId })
-    RS->>DB: try_clone() 读连接 + 登记 InterruptHandle
-    RS->>DB: SELECT 主表 LEFT JOIN 最新 active 覆写表 WHERE 参数化筛选 ORDER BY 索引/文本列 LIMIT 200 OFFSET 2000
-    RS->>DB: 若 has_display/has_formulas：SELECT m_表 WHERE row_id IN (本页200个ID)
-    DB-->>RS: 200 行 PageRow + totalRows + filteredRows
-    RS-->>FE: PageResponse (RAII 释放读连接与句柄)
-    FE->>AG: successCallback(rowsThisBlock, filteredRows)
-```
-
-- **动态参数化 SQL 构造与覆写叠加模板**：
-  - 每次查询按已校验列索引动态拼装受控物理列名（`s.c_0`、`s.n_0`），所有用户筛选值与搜索词严格以 DuckDB 占位符（`?`）绑定，杜绝任何字符串拼接；
-  - 若该表存在 `active` 覆写记录，构造轻量 CTE `active_edits`（按 `(row_id, col_idx)` 取最大 `edit_id`），在 `SELECT`、`WHERE` 与 `ORDER BY` 中统一通过 `COALESCE(e.new_value, s.c_i)` / `COALESCE(e.new_num, s.n_i)` 透明叠加；若该表 `editCount == 0`，直接跳过 `LEFT JOIN` 实现零额外开销；
-  - 排序空值始终使用 `NULLS LAST`（以及空串置尾），确保视觉与习惯一致。
-- **AG Grid Community 零付费依赖与内存天花板**：
-  - 采用 `rowModelType="infinite"`、`cacheBlockSize={200}`、`maxBlocksInCache={25}`、`maxConcurrentDatasourceRequests={2}`，前端内存严格封顶在约 5,000 行以内；
-  - 列 `colId` 统一编码为 `c0`、`c1`…，规避 AG Grid 把含点号列名（如 `address.city`）解析为嵌套对象路径。
-- **跨块搜索、框选复制与列冻结**：
-  - `Ctrl/Cmd+F` 调用 `search_sheet`（透传当前 `sortModel`/`filterModel`）返回与当前视图序一致的命中列表 `{ rowIndex, rowId, colIdx }`；跳转某命中格时先由 `gridApi.ensureIndexVisible(rowIndex, 'middle')` 触发目标块加载，加载完成后通过 `rowId` 匹配渲染 `.ts-located-cell` 描边高亮；
-  - 前端仅记录选区视图逻辑坐标范围 `(r1, c1) ~ (r2, c2)`（无需目标行位于 DOM 内），触发 `Ctrl/Cmd+C` 或状态栏快算汇总时连同当前 `sortModel`/`filterModel` 传给后端 `copy_sheet_range` 流式计算精准汇总并组装 RFC 兼容 TSV；
-  - 列冻结通过列定义 `pinned: 'left'` 实现，状态按 `sheetId` 维护。
-
-### 4.3 安全 AST 表达式编译器、11 类向量化体检与受控编辑
-
-1. **安全 AST 表达式编译器（`src-tauri/src/ops/expr.rs`）**：
-   - **四阶段编译管线**：`词法扫描（Lexer） → 递归下降语法分析（Parser） → 语义与白名单静态校验（Validator） → 参数化 DuckDB SQL 生成器（Codegen）`。
-   - **静态校验**：验证全部 `[列名]` 存在于当前阶段工作表头中、全部函数名位于 27 个白名单函数表中且参数个数合法、嵌套括号深度 ≤ `64`；校验失败返回带字符偏移位置的 `EXPRESSION_ERROR`。
-   - **Excel 算术容错 SQL 宏与文本列财务数值解析**：对于已生成伴生 `n_<i>` 的列直接复用 `n_<i>`；对于未生成 `n_<i>` 的文本列，在 DuckDB 初始化时注册自定义标量函数/宏 `ts_parse_num(VARCHAR) -> DOUBLE`（严格实现 `SRS.md §4.5.1` 财务数值语法：货币符号、严格三位千分位、小数、科学计数、结尾 `%`、会计括号负数及 `9.99999999999999e307` 上限），保证表达式、筛选与排序对文本列与数值列口径完全一致。每个二元算术运算编译为确定性 `CASE` 表达式：优先透传 `#DIV/0!`/`#VALUE!`/`#N/A`/`#REF!`/`#NAME?`/`#NUM!`/`#NULL!` 错误码；将空串 `''` 映射为 `0.0`，将 `TRUE`/`FALSE` 映射为 `1.0`/`0.0`，将仅含空格字符串或非数值文本标记为 `#VALUE!`；除法分母为 `0` 返回 `#DIV/0!`；结果 `ISNAN`/`ISINF` 或超 `9.99999999999999e307` 返回 `#NUM!`。`DATEDIFF(d1, d2, unit)` 统一按 `d2 - d1` 方向求差（`d2` 晚于 `d1` 为正数）。
-   - **前 5 行实时预览**：`preview_expression` 复用同一编译器对目标表前 5 行执行只读求值，确保预览与最终全表生成结果 100% 一致。
-
-2. **11 类只读数据体检的向量化扫描引擎（`src-tauri/src/ops/health.rs`）**：
-   - 先通过单次轻量查询计算列画像统计与「报表结构小标题行掩码」（≥ 3 个数值列且该行 > 80% 为非数字的行集）；
-   - 将 11 类规则按列类型分组下推至 DuckDB 向量化聚合与窗口查询（例如 `duplicateKey` / `duplicateRow` 走哈希分组 `GROUP BY ... HAVING COUNT(*) > 1`，`outlier` 走 `QUANTILE_CONT(ABS(n_i), 0.99)` 计算 P99 并在单次扫描中筛出超限占比 ≤ 1% 的极端值，`variantSpelling` 对基数 ≤ 100 的列按规范化键聚合识别少数派变体）；
-   - 7 类可确定性修复缺陷同步构造对应的 `suggestedStep: RecipeStep`（`duplicateRow`/`duplicateKey` → `dedupe`、`whitespace` → `trim`、`numberAsText` → `normalizeNumbers`、`mixedDateFormat` → `normalizeDates`、`variantSpelling` → `unifyVariants` 模板、`missing` → `fillMissing` 模板），供前端一键带入 `ProcessView` 执行。
-
-3. **受控编辑覆写与事务一致性**：
-   - 全部 5 个覆写命令（`apply_cell_edit`、`undo_cell_edit`、`redo_cell_edit`、`restore_cell_original`、`clear_all_cell_edits`）在专用写连接上按 ACID 事务提交；
-   - `apply_cell_edit` 写入前校验 `rowId ∈ [0, rowCount)` 与 `colIdx ∈ [0, headers.len())`，从主表与覆写层读取当前生效值作为 `old_value`，同步调用 `parseNumericCell` / `parseDateCell` 生成 `new_num` / `new_date`，保证纠错后排序/筛选/聚合语义零分裂；
-   - 执行 `commit_steps_to_sheet` 覆写工作区副本时，在单事务内将已吸收先前有效覆写的最新步骤快照替换为 `s_<sheet_id>`，同步迁移或清理失效的 `m_<sheet_id>` 元信息，并**清空 `e_<sheet_id>`（`editCount` 归零）**，彻底避免因去重、筛选、删列或透视导致原 `row_id`/`col_idx` 覆写坐标错位污染结果表。
-
-### 4.4 多值数据透视表、确定性下钻与百万行对比/JOIN
-
-1. **多值数据透视表引擎（`src-tauri/src/ops/pivot.rs`）**：
-   - 输入 `PivotConfig` 先经静态列校验，应用多选切片器 `preFilters` 过滤出逻辑源视图；
-   - 基于 DuckDB 单遍分组聚合（分别计算主体格、行总计、列总计、右下总计，全部直接聚合原始明细源值，严禁对小计做二次平均）生成结果物理表；
-   - **列名生成规则**：6 种聚合中文显示名固定为 `SUM → 求和项`、`AVG → 平均值项`、`COUNT → 计数项`、`DISTINCT → 去重计数项`、`MAX → 最大值项`、`MIN → 最小值项`；无 `colField` 时按 `{聚合名}:{字段名}` 命名；有 `colField` 且 `metrics.len() == 1` 时保持 `{列取值}`；有 `colField` 且 `metrics.len() > 1` 时按 `{列取值} · {聚合名}:{字段名}` 命名；百分比模式末尾追加 `（占总计/行合计/列合计）`；重名列自动消歧；
-   - **源表绑定与调参边界**：`ProcessView` 维护透视前工作表标识 `pivotSource`（包含基表 `sheetId` 及透视前最近一步 `sourceStepIndex`）；仅当 `sheet_steps` 最后一步 `op_type == 'pivot'` 时，调整参数再次生成会先回退该最后一步再基于 `pivotSource` 重算替换；若透视后已追加其他步骤，则阻断原地覆盖并提示先撤销后续步骤。
-
-2. **确定性下钻明细（Show Details）**：
-   - 不在内存中缓存源行索引数组；每个透视单元格与唯一确定性谓词 `(preFilters ∧ rowTarget ∧ colTarget)` 一一对应，其中 `rowTarget` 与 `colTarget` 采用强区分联合类型（`{ kind: 'total' }` vs `{ kind: 'keys' / 'value' }`），彻底区分“总计格”与“空串取值维度桶”；
-   - 双击触发 `pivot_drill_detail` 时，传入精确的 `sourceSheetId` 与 `sourceStepIndex?`（确保透视前已执行的清洗/筛选/计算列生效），Rust 在 DuckDB 中按原表行序 `ORDER BY __row_id ASC` 创建只读临时表登记于 `temp_views`（带完整 `headers`/`column_profiles`/`row_count` 及关联原表的 `display`/`formula` 稀疏映射）并返回 `SheetMeta`，弹窗直接挂载虚拟滚动表格拉取分页；用户点「另存为新工作表」（或主界面点击「以透视表绘制图表」将透视步骤转存新表）均统一调用 `save_result_as_sheet` 持久化为正式工作表，关闭弹窗调 `close_temp_sheet` 立即回收临时表。
-
-3. **百万行跨文件对比与 4 类 JOIN（`src-tauri/src/ops/compare.rs` & `join.rs`）**：
-   - **对比差异**：为左右表构造统一规范化主键表达式（裸数字列值取标准化数值串、带格式数字文本与普通文本按原值加可选 `TRIM`/`LOWER`）；利用窗口函数 `COUNT(*) OVER (PARTITION BY norm_key)` 单遍标记左右表重复键与空键，再以 `FULL OUTER JOIN` 一次扫描输出 `修改`/`新增`/`删除`/`重复键（旧表）`/`重复键（新表）` 差异表并产出完整 `DiffOrJoinSummary`；
-   - **4 类 JOIN**：直接下推 DuckDB `INNER / LEFT / RIGHT / FULL OUTER JOIN`；当 `duplicateMode == 'first_match'`（VLOOKUP 模式）时，对右表按 `ROW_NUMBER() OVER (PARTITION BY norm_key ORDER BY __row_id ASC) = 1` 去重后关联，同时单独统计右表重复键总数与前 5 个样例反馈给前端。
-
-### 4.5 交互图表与 Rust 嵌入式 Typst 多页矢量 PDF 引擎
-
-#### 1. 交互图表（ECharts 5）
-- **大表保护**：前端检测 `rowCount > 2000` 或聚合模式开启时，调用 `query_chart_series` 由 DuckDB 按 X 轴分组聚合或等距采样至最多 `2,000` 点位，避免百万数据点传给 Canvas 导致卡死；
-- **实例与内存治理**：ECharts 实例严格存放在 `useRef<echarts.EChartsType | null>(null)` 中，严禁放入 React `useState`；数据或主题变更调用 `chart.setOption(option, true)` 原地更新，组件卸载在 `useEffect` 清理函数中 100% 调用 `dispose()` 并断开 `ResizeObserver`；
-- **矢量 SVG 导出**：界面主图采用 `canvas` 渲染器保障大点位流畅交互与 2x 高清 PNG 导出；导出 SVG 或生成 PDF 图表时，按需创建临时离屏容器并以 `renderer: 'svg'` 渲染一帧，读取完整无损 `<svg>` 字符串后立即调用 `dispose()` 并移除离屏 DOM，杜绝内存泄漏。
-
-#### 2. 多页矢量 PDF 排版引擎（Rust 嵌入式 Typst 内核）
-
-```mermaid
-flowchart LR
-    Spec["ReportDocumentSpec JSON\n(方向/页眉页码/6类有序模块)"] --> Charts["ECharts 离屏渲染\n无损矢量 SVG 字符串"]
-    Spec --> Tables["DuckDB 拉取\nKPI 指标与摘要表数据\n(默认 Excel 显示格式)"]
-    Charts --> Sanitizer["安全清洗与转义层\n(剥离HTML / 校验SVG / 转义Typst特殊符)"]
-    Tables --> Sanitizer
-    Sanitizer --> Compiler["Rust 嵌入式 Typst 编译器\n(沙箱 World: 禁用外部文件读取)"]
-    Fonts["内置 SIL OFL-1.1 中文字体\n+ 系统字体回退"] --> Compiler
-    Compiler --> PDF["多页原生矢量 PDF\n(文字可选中/跨页重复表头/图表无损矢量)"]
-    PDF --> Save["get_unique_filepath 防覆盖落盘"]
-```
-
-- **沙箱化自定义 `typst::World` 与错误处理**：Rust 后端实现纯内存只读 `TypstWorld`，仅向编译器暴露动态生成的模板源码、以虚拟内存路径 `/charts/<block_id>.svg` 挂载的已校验矢量 SVG 字节及受控字体库，**彻底禁用对本机任意磁盘路径的 `#read()` / `#image()` 文件读取能力**；任何 Typst 排版或字体异常均映射为结构化 `AppErrorCode::INVALID_INPUT`（内容非法）或 `IO_ERROR`（落盘失败）并附带中文可操作提示，严禁向前端透传原始编译器堆栈。
-- **受限 Markdown 词法转换**：`markdownNotes` 块先经独立安全 Markdown 解析器（仅识别 `#`–`###` 标题、`**加粗**`、`*斜体*`、`-` / `1.` 列表与段落，剥离一切原生 HTML 标签与内联事件），再对每个纯文本节点逐字符转义 Typst 控制符（`# \ * _ [ ] < > $ @`）后输出至模板。
-- **原生分页与中文字体保证**：
-  - 摘要长表编译为 Typst `#table(header: table.header(repeat: true, ...))`，跨页自动在下一页顶部重复表头行；图表与标题使用 `block(breakable: false)` 严防腰斩或标题与图表分离；
-  - 应用资源包内嵌 SIL OFL-1.1 许可的开源中文字体子集（Noto Sans CJK SC），同时扫描系统字体作为补充回退，100% 离线保障 Windows 与 macOS 输出一致锐利排版；编译 10 页含图表与长表的 PDF 耗时稳定低于 `500 ms`。
+**关键工程实现细节**：
+1. **Windows 共享只读句柄与 ZIP 解压比熔断（`bounded_io.rs`）**：
+   - 在 Windows 平台使用 `std::os::windows::fs::OpenOptionsExt::share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)` 打开源文件，使用户无需关闭正在桌面 Excel 中查看的表格即可直接导入表匠；
+   - 读取 `.xlsx`/`.xlsm`/`.xlsb`/`.ods` 内每个 ZIP 成员流（含走 `needsFallback` / `needsFormulaBytes` 调用 `read_file_bytes` 前的 ZIP 整包预检）时，统一套入自定义 `BoundedZipReader`（维护工作簿级 `Arc<AtomicU64>` 累计解压字节数上限 `1 GB` 及单文件流上限 `512 MB`），在 `Read::read` 每次返回时原子累加，一旦越界立即返回 `AppError::MaliciousContent`，确保任何压缩炸弹均无法越过 Rust 边界进入前端 Worker。
+2. **ECMA-376 数字格式渲染引擎（`numfmt.rs`）**：
+   - 将格式串按未引号包裹的 `;` 拆分为最多 4 段（`正数;负数;零;文本`），提取条件谓词如 `[>=10000]`、剥离色彩标记 `[Red]` 与区域货币前缀 `[$¥-804]`（保留货币字面符 `¥`）；
+   - 通过词法令牌流精确区分日期时间格式（含未转义的 `y`/`m`/`d`/`h`/`s`/`AM/PM`/`aaa`/`aaaa`，且紧邻 `h` 后或紧邻 `s` 前的 `m` 识别为分钟而非月份）与数值格式（`0`、`#`、`?`、`.`、千分位 `,`、缩放末尾 `,`、`%`、`E+`/`E-`）；
+   - 内置完整 zh-CN Excel 格式编号查表（`14 -> "yyyy/m/d"`、`27/28/29/30/31/55/56/57/58` 中文年月日及 `32/33` 中文时分秒），确保格式化结果与中文版桌面 Excel `Range.Text` 逐字符一致。
+3. **JSON/YAML/XML 列数上限早停保护**：在展平嵌套 JSON 对象、多文档 YAML 或不规则 XML 树时，哈希表维护有序唯一列名集合；一旦单表列数触及 `1,024` 列硬上限或行数触及 `5,000,000` 行硬上限，立即终止解析并返回带明确维度说明的 `INVALID_INPUT` 错误，杜绝动态 UUID 键名引发超宽表 DDL 崩溃。
 
 ---
 
-## 5. 性能工程与并发治理架构
+### 4.2 百万行虚拟分页、透明覆写叠加 SQL 与 Kahan 选区汇总
 
-### 5.1 全量 SLA 端到端性能预算拆解
+1. **零开销 / 按需覆写叠加 SQL 构造器（`query_builder.rs`）**：
+   - 当目标表 `editCount == 0` 时，直接查询基表 `s_<id>`，完全不生成 `WITH` 子句或 `LEFT JOIN`，保持最快扫描路径；
+   - 当 `editCount > 0` 时，生成仅针对存在活跃编辑行的紧凑 CTE，并在投影、筛选与排序表达式中统一使用覆盖值：
+     ```sql
+     WITH active_edits AS (
+         SELECT row_id, col_idx,
+                arg_max(new_value, edit_id) AS val,
+                arg_max(new_num,   edit_id) AS num,
+                arg_max(new_date,  edit_id) AS dt
+         FROM e_<sheet_id>
+         WHERE status = 'active'
+         GROUP BY row_id, col_idx
+     )
+     SELECT s.__row_id,
+            COALESCE(e0.val, s.c_0) AS c_0,
+            -- 其余列按需展开
+     FROM s_<sheet_id> s
+     LEFT JOIN active_edits e0 ON e0.row_id = s.__row_id AND e0.col_idx = 0
+     WHERE <参数化绑定过滤谓词 (?)>
+     ORDER BY
+         -- 空值恒排尾: 先排非空标识 (CASE WHEN val = '' THEN 1 ELSE 0 END ASC), 再排索引值, 最后 __row_id ASC 保稳定排序
+         CASE WHEN COALESCE(e0.val, s.c_0) = '' THEN 1 ELSE 0 END ASC,
+         COALESCE(e0.num, s.n_0) DESC NULLS LAST,
+         s.__row_id ASC
+     LIMIT ? OFFSET ?;
+     ```
+   - 拿到当前页 `200` 个 `__row_id` 后，若 `has_display || has_formulas`，执行单条主键点查 `SELECT row_id, col_idx, display_text, formula_text FROM m_<sheet_id> WHERE row_id IN (...)`，并在 Rust 内存中对已出现在 `edited` 映射中的 `(row_id, col_idx)` 自动剔除其 `display_text` 与 `formula_text`，严格落实 `SRS.md §5.2.2` 五态单元格真值表。
+2. **排序/筛选视图序一致的表内搜索与选区复制**：
+   - `search_sheet` 与 `copy_sheet_range` 均复用与 `query_sheet_page` 完全相同的 `WHERE` 与 `ORDER BY` 子查询，通过 `ROW_NUMBER() OVER (<当前 ORDER BY>) - 1 AS view_row_idx` 计算每一行在当前排序筛选视图中的精确 0-based 行号；
+   - 选区数值汇总统一调用 DuckDB 内置 Kahan 补偿求和函数 `FSUM(eff_num)` 与 `AVG(eff_num)`，消除百万行浮点数累加舍入漂移。
 
-完整承接 [`SRS.md`](SRS.md) `NFR-01` 全部 13 项延迟/帧率 SLA 及主线程阻塞红线（单次阻塞 `< 50 ms`），以典型 **100 万行 × 15 列（~150 MB）** 数据集为基准拆解各层预算：
+---
 
-| 链路环节 | 总 SLA 目标 | Rust / DuckDB 预算 | IPC 传输预算 | 前端渲染预算 | 核心工程优化手段 |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| 应用冷启动至界面可交互 | `≤ 1.5 s` | `≤ 0.4 s` | `≤ 0.05 s`（仅元数据） | `≤ 1.05 s` | `workspace_init` 仅读元数据不读行数据；启动清理 `temp_views` |
-| 10 万行 CSV 导入至首屏 | `≤ 2.0 s` | `≤ 1.6 s` | `≤ 0.1 s` | `≤ 0.3 s` | 流式 `Appender` 批量写入；零整表序列化传输 |
-| 100 万行 CSV 导入至首屏 | `≤ 12.0 s` | `≤ 11.2 s` | `≤ 0.1 s` | `≤ 0.3 s` | 多线程向量化解析 + `Appender` 10k 批提交 |
-| 100 万行虚拟滚屏 | `≥ 55 fps`（单块 `≤ 80 ms`） | `≤ 45 ms` | `≤ 15 ms` | `≤ 20 ms` | 主键 `__row_id` 顺序扫 + 稀疏 `m_` 仅查本页 200 ID |
-| 100 万行全表关键词搜索 | `≤ 800 ms` | `≤ 700 ms` | `≤ 50 ms` | `≤ 50 ms` | DuckDB 向量化列扫描 + `limit` 命中截断防响应膨胀 |
-| 100 万行单列筛选 / 排序 | `≤ 1.5 s` | `≤ 1.35 s` | `≤ 0.05 s` | `≤ 0.1 s` | 伴生 `n_<i>`/`d_<i>` 原生列式向量化计算 |
-| 100 万行多值透视聚合 | `≤ 1.5 s` | `≤ 1.35 s` | `≤ 0.05 s` | `≤ 0.1 s` | DuckDB 并行哈希分组聚合 + Out-of-Core 磁盘溢写 |
-| 50 万行双表对比 / 4 类 JOIN | `≤ 3.5 s` | `≤ 3.2 s` | `≤ 0.1 s` | `≤ 0.2 s` | 规范化键单遍窗口计数 + 向量化 `FULL OUTER JOIN` |
-| 100 万行 11 类只读体检 | `≤ 4.0 s` | `≤ 3.8 s` | `≤ 0.1 s` | `≤ 0.1 s` | 列画像前置裁剪 + 报表小标题行掩码单遍下推 |
-| 100 万行图表分组聚合渲染 | `≤ 1.0 s` | `≤ 0.75 s` | `≤ 0.05 s` | `≤ 0.2 s` | 后端分组聚合/采样上限 `2,000` 点位，Canvas 极速绘制 |
-| 10 页含图表与长表矢量 PDF | `≤ 500 ms` | `≤ 350 ms` | `≤ 80 ms`（矢量 SVG） | `≤ 70 ms` | 内存态 Typst 沙箱编译 + 字体缓存常驻内存 |
-| 任意长任务取消响应 | `≤ 300 ms` | `≤ 250 ms` | `≤ 20 ms` | `≤ 30 ms` | `CancellationToken` + 专属连接 `InterruptHandle::interrupt()` |
-| 恶意文件快速拒绝 | `≤ 5.0 s` | `≤ 4.9 s` | `≤ 20 ms` | `≤ 80 ms` | 流式深度/节点预算门禁，超限立刻中止不构建完整 AST |
-| 前端单帧主线程阻塞 | `< 50 ms` | — | — | `< 50 ms` | 所有 `> 300 ms` 计算下沉 Rust 异步线程池，零同步大循环 |
+### 4.3 安全 AST 表达式编译器与 11 类向量化体检引擎
 
-### 5.2 DuckDB 写串行 + 读并发连接治理、全链路取消与竞态防护
+1. **四阶段白名单 AST 编译器（`expr_ast.rs`）**：
+   - **阶段 1（Lexer）**：识别 `[列名]`（支持 `]]` 转义）、数字字面量、单双引号字符串、布尔字面量、标识符、算术与比较算子、括号与逗号，记录每个 Token 的起止字符偏移量；
+   - **阶段 2（Recursive Descent Parser）**：构建强类型 `ExprNode` 语法树，强制最大递归深度 `≤ 64`；
+   - **阶段 3（Static Validator）**：核验所有列引用均在当前表 `headers` 中（映射为内部安全列下标 `col_idx`），核验所有函数名均属于固定枚举的 `27` 个白名单函数并校验参数个数区间；
+   - **阶段 4（Typed SQL Codegen）**：将每个 `ExprNode` 编译为携带 `ValBundle { text_sql, num_sql, err_sql }` 三元组的内联参数化 DuckDB SQL 表达式（所有字符串常量一律压入参数数组 `params: Vec<Value>` 并输出 `?` 占位符，**生成 SQL 中零用户输入字面量**）。
+   - **27 函数向量化 SQL 映射要点**：
+     - 字符截取与长度函数（`LEFT`、`RIGHT`、`MID`、`LEN`）统一映射至 DuckDB Unicode 字符级函数 `left(s, n)`、`right(s, n)`、`substring(s, start, len)`、`length(s)`（DuckDB 原生按 UTF-8 码点而非字节计数，天然保证中文不截断乱码）；
+     - `ROUND(x, d)` 实现 Excel 对称远离零四舍五入：`CASE WHEN x >= 0 THEN floor(x * pow(10, d) + 0.5) / pow(10, d) ELSE ceil(x * pow(10, d) - 0.5) / pow(10, d) END`；
+     - `DATEDIFF(d1, d2, unit)` 基于 `ts_parse_date` 转换的公历日期在标量函数中精确计算 `d2 - d1` 的整日差、整月差或整年差。
+2. **11 类只读数据体检单遍合并扫描（`health.rs`）**：
+   - 预计算行级豁免布尔列 `is_section_row`（数值画像列 `≥ 3` 且同行 `> 80%` 数值画像列为空或非数值）；
+   - 将单列统计型体检（`formulaError`、`whitespace`、`numberAsText`、`nonNumeric`、`mixedDateFormat`、`typedInFormulaColumn`、`missing`）合并进单次全表向量化聚合扫描收集计数与 `reservoir / min(__row_id)` 前 20 个样本行号；对候选主键列与全列哈希执行并行 `GROUP BY` 检出 `duplicateKey` 与 `duplicateRow`；对数值列用 `quantile_cont(abs(n_i), 0.99)` 单遍检出 `outlier`；确保 100 万行 × 15 列全量 11 项体检总耗时稳定 `< 4.0 s`。
+
+---
+
+### 4.4 多值透视下钻与百万行基准/对比及 4 类 JOIN 引擎
+
+1. **多值透视表与 `__is_total_row` 防歧义机制（`pivot.rs`）**：
+   - 若存在列交叉字段 `colField`，先执行 `SELECT DISTINCT col_val ... LIMIT 201`：若返回 `201` 条立即中断报超 `200` 唯一值限制；否则按自然序固定列桶序列；
+   - 使用 DuckDB `GROUPING SETS ((row_dims..., col_dim), (row_dims...), (col_dim), ())` 在**单次全表扫描**中同时基于原始明细计算主体交叉格、右侧行总计、底部列总计与右下角全表总计（求和统一用 `FSUM`），绝不对中间小计二次聚合；
+   - 生成的透视物理表包含隐藏布尔列 `__is_total_row BOOLEAN NOT NULL`（仅底部列总计行由 `GROUPING(row_dim_0) == 1` 置为 `TRUE`，源数据中维度值恰为 `"总计"` 的业务行其 `__is_total_row` 为 `FALSE`），同时在 `sheets` / `sheet_steps` 的 `pivot_col_meta` 中精确记录每一输出列对应的 `colDimValue`（含空串 `""`）或 `'rowTotalMetric'`；
+   - 前端双击单元格时，直接读取行数据 `row.isTotalRow` 构造 `DrillRowTarget`、读取列描述 `pivotCols[colIdx]` 构造 `DrillColTarget`，实现空串维度桶、字面 `"总计"` 业务行与系统总计格之间的 **100% 零歧义下钻**。
+2. **跨表差异对比（`compare_sheets`）与 4 类 JOIN（`join_or_union_sheets`）**：
+   - **规范化比较键生成**：对每个配对键列构造 `norm_key`——满足 15 位有效数字裸数字判据者格式化为标准十进制串（消除 `100` 与 `100.00` 形式差异），其余按文本叠加可选 `trim` / `lower`；
+   - **差异对比单遍窗口分类**：左右两表（基准表 `B`、对比表 `T`）各自先过滤出空键行计数，再通过 `COUNT(*) OVER (PARTITION BY norm_key)` 将 `cnt > 1` 的行直接分离标记为 `重复键（基准表）` / `重复键（对比表）`；对两侧唯一键子集执行向量化 `FULL OUTER JOIN`，逐一比对共有非键列生成变更列名串，将未变化行计入 `summary.unchanged` 并仅将差异行写入 `tv_<uuid>` 物理结果表；
+   - **4 类 JOIN 行数安全门禁**：在 `duplicateMode == 'all_matches'` 下，先通过轻量键频次内积 `SUM(left_cnt * right_cnt)` 预估连接结果总行数；若预估超过 `5,000,000` 行上限则立即在毫秒内拒绝并提示多对多笛卡尔膨胀风险，防止写爆磁盘。
+
+---
+
+### 4.5 流式多格式写出器与沙箱化嵌入式 Typst 矢量 PDF 引擎
+
+1. **O(1) 常量内存 `.xlsx` 多工作表写出器（`xlsx_writer.rs`）**：
+   - 启用 `rust_xlsxwriter::Workbook` 的 `add_worksheet_with_constant_memory()` 模式，每写满一行即流式压缩刷入临时磁盘文件，不在内存中缓存整表单元格对象；导出 50 万行 × 15 列 `.xlsx` 额外内存稳定低于 `60 MB`；
+   - 单元格与 JSON 无损往返类型分流：定义 `isLosslessNumericLiteral(s)` 为「满足 `isExactComparableNumber(s)` 且将该值解析为 `f64` 再经与导入层一致的 `format_f64_raw` 函数格式化（基于 `ryu` 且整数浮点剥离 `.0`、`-0.0` 归一为 `0`）所得字符串与原串 `s` 逐字符全等（自动排除 `"19.50"` 小数末尾零、`"+123"` 正号前缀与 `"1.5E+02"` 科学计数变体）」。在 `valueMode == 'raw'` 时，`.xlsx` 写出器对满足 `isLosslessNumericLiteral(s)` 的值调 `write_number(row, col, f64)`，精确匹配 `"TRUE"` / `"FALSE"` 的值调 `write_boolean(row, col, bool)`（导回标准化还原为 `"TRUE"` / `"FALSE"`），其余一切值一律调 `write_string(row, col, s)`；`valueMode == 'excel'` 时全列统一调 `write_string`；JSON 写出器同样仅对满足 `isLosslessNumericLiteral(s)` 的值输出 JSON Number，其余一律输出精确 JSON String，从数学上保证 5 格式往返逐字符 100% 全等。
+2. **沙箱化 `TypstWorld` 多页矢量 PDF 编译器（`pdf_typst.rs`）**：
+   - 实现 `typst::World` Trait 的纯内存沙箱结构体 `SandboxedReportWorld`：
+     - `library()`：标准排版库实例；
+     - `book()` & `font()`：进程首次进入报告预览或导出 PDF 时通过 `OnceLock` 懒加载内嵌的 `Noto Sans CJK SC` Regular/Bold 字体子集及本机无版权风险系统回退字体（不阻塞应用冷启动！）；
+     - `source(FileId)` 与 `file(FileId)`：**仅映射根虚拟文档 `/main.typ` 以及内存哈希表中已通过 XML 良构校验的虚拟图表文件 `/charts/<block_id>.svg`（移除任何外部 `xlink:href` / `<script>` / `<foreignObject>` 标签）**；任何其他路径访问直接返回 `FileError::AccessDenied`，从底层物理根除模板读取本地磁盘文件的可能性；
+   - **跨页长表与防孤行模板生成规范**：
+     - 页面设定 `#set page(paper: "a4", flipped: <landscape>, margin: (top: 20mm, bottom: 18mm, x: 16mm), header: ..., footer: context [...])`；
+     - 数据摘要表生成 `#table(columns: ..., stroke: 0.5pt + rgb("#cbd5e1"), table.header(repeat: true, ...), ...)`，天然实现任意跨页自动重复表头且同行单元格不跨页撕裂；
+     - 图表块包裹 `#block(breakable: false, width: 100%)[...]`，小节标题设定 `#set heading(hanging-indent: 0pt); #show heading: set block(sticky: true)` 杜绝标题孤悬页尾。
+
+
+---
+
+## 5. 前端架构、五大业务视图组件设计与视觉 Token 体系
+
+### 5.1 路由拓扑、按需代码分割与应用壳层树
+
+前端采用 `MemoryRouter` 管理五个顶层路由，首屏仅同步加载壳层与数据源看表核心模块（`DataSourceView`），其余四个重型业务视图（特别是包含 `echarts 5.6` 的图表与报告视图）通过 `React.lazy` + `Suspense` 按路由拆包懒加载，确保冷启动首包解析执行耗时最小化（支撑 `PERF-01 ≤ 1.5 s`）：
+
+| 路由路径 | 视图组件 | 捆绑分包策略 | 顶栏上下文联动行为 |
+| :--- | :--- | :---: | :--- |
+| `/` | `DataSourceView` | 首屏核心包（Eager） | 切换数据源/工作表重置临时列筛选、搜索条与选区；按需渲染公式栏与导入说明条 |
+| `/convert` | `ConvertView` | 异步分包（Lazy） | 实时同步当前激活数据源与工作表；支持单表导出或同源多工作表勾选打包 `.xlsx` |
+| `/chart` | `ChartView` | 异步分包（Lazy，含 ECharts） | 切换工作表时依据 `columnProfiles` 自动推导默认 X/Y 轴，可选读取未提交加工预览 |
+| `/process` | `ProcessView` | 异步分包（Lazy） | 挂载时调 `get_sheet_steps` 恢复当前表持久化步骤链；支持带入体检一键修复模板 |
+| `/report` | `ReportView` | 异步分包（Lazy，含 ECharts） | 跨数据源自由引用多张工作表构建 KPI、矢量图表与跨页摘要表，实时渲染 A4 分页预览 |
+
+### 5.2 分层状态管理模型（严格遵守 React 19 纯渲染准则）
+
+1. **Zustand 全局 Store（`src/store/useDataStore.ts`）精确状态边界**：
+   - 仅存放跨视图共享的轻量级元数据与持久化偏好，**严禁在全局 Store 中存放任何单元格行数组、ECharts 实例或 AG Grid API 引用**：
+   ```typescript
+   export interface DataStoreState {
+     isInitialized: boolean;
+     datasets: DatasetMeta[];
+     activeDatasetIndex: number;
+     activeSheetIndex: number;
+     lastExportDir?: string;
+     workspaceBytes: number;
+     themeMode: 'light' | 'dark' | 'system';
+     systemPrefersDark: boolean;
+     sidebarCollapsed: boolean;
+     tableZoom: number;                         // 70 ~ 160
+     valueMode: ValueMode;                      // 'excel' | 'raw'
+     recentHistory: RecentFileRecord[];         // 上限 25 条元数据
+     pendingStepTemplate: RecipeStep | null;    // 体检抽屉跳转至数据处理视图的一次性待执行步骤信箱
+     lastRecordedRecipe: RecipeStep[] | null;   // 供切换同结构表后顶部浮现快捷重放入口
+     toasts: ToastItem[];
+   }
+   ```
+   - 所有派生属性（如 `effectiveDark = themeMode === 'system' ? systemPrefersDark : themeMode === 'dark'`、当前激活 `activeDataset` 与 `activeSheet`）均通过纯函数选择器在 Render 阶段即时计算，禁止使用 `useEffect` 同步镜像状态。
+2. **局部视图状态与外部实例治理**：
+   - 搜索关键词、选区逻辑坐标 `{ r1, c1, r2, c2 }`、列冻结列表、表达式输入草稿、透视维度草稿、弹窗开关全部内聚于对应视图或子组件的 `useState` / `useReducer`；
+   - ECharts 实例统一保存在 `useRef<echarts.EChartsType | null>(null)` 中：挂载时初始化并绑定 `ResizeObserver`，配置或主题变化时调用 `chartRef.current.setOption(option, { notMerge: true })`，卸载时在 `useEffect` 清理函数中依次断开 `ResizeObserver` 并调用 `chartRef.current.dispose()`。
+
+### 5.3 五大业务视图详细交互与数据流规格
+
+1. **`DataSourceView`（数据源看表、体检与受控纠错）**：
+   - **虚拟表格数据源桥接**：`VirtualDataGrid` 配置 `rowModelType="infinite"`、`cacheBlockSize={200}`、`maxBlocksInCache={25}`、`maxConcurrentDatasourceRequests={2}`、`blockLoadDebounceMillis={40}`；列 `colId` 固定采用下标字符串 `"c0"`, `"c1"`…（彻底免疫列名含 `.` 或 `__proto__` 导致的路径解析故障）；`getRowId` 固定取 `String(params.data.rowId)`；
+   - **受控编辑链路**：默认 `editable={false}`；开启「纠错编辑」开关后，单元格提交编辑触发 `apply_cell_edit`，成功后调用 `gridApi.refreshInfiniteCache()` 局部刷新当前缓存块并同步更新 `SheetMeta.editCount` 徽标；打开右侧 `HealthCheckDrawer` 或 `CellEditAuditDrawer` 采用非阻塞侧滑抽屉，主表保持可滚屏对照定位。
+2. **`ConvertView`（多格式互转与 SQL 建表导出）**：
+   - 左侧展示源表信息卡片与工作表范围选择器（导出 `.xlsx` 时开放当前数据源多工作表复选列表及单表重命名输入），中部为 6 种目标格式卡片网格与格式专属参数表单（CSV 分隔符/BOM/公式前缀防护、JSON 缩进、SQL 表名/DDL 开关/批次大小、值模式切换），底部常驻目标目录预览与「立即导出」主操作按钮。
+3. **`ChartView`（双轴交互图表工作台）**：
+   - 左侧配置栏分四组：图型选择（6 大图型 + 柱状并排/堆叠/百分比堆叠分段器）、维度与多序列绑定（双轴组合模式下每条序列独立渲染 `[柱|线]` 与 `[左轴|右轴]` 胶囊切换器）、聚合采样策略（`> 2,000` 行默认分组聚合）、视觉外观（8 套色板卡片、20%~80% 明度滑杆、数值标签开关、网格线开关、X 轴旋转角）；右侧画布顶部展示聚合状态提示与「导出 2x PNG」「导出矢量 SVG」按钮。
+4. **`ProcessView`（高级数据加工与多值透视工作台）**：
+   - 顶部常驻「步骤链（Recipe）流水线横条」（展示步骤胶囊序列、撤销、重置、导出步骤、加载步骤、另存为新工作表、二次确认覆盖当前工作表；当 `lastRecordedRecipe` 非空且当前表 `steps.length === 0` 时展示「在当前表重放刚才的 N 个步骤」横幅）；
+   - 左侧工具栏划分为 6 个紧凑功能页签：`清洗规整`、`复合筛选`、`公式计算列`（双模式编辑器 + 150 ms 防抖 `preview_expression` 前 5 行预览表）、`合规脱敏`、`数据透视表`（四象限选择器 + 无截断搜索切片器）、`对比与关联`（基准/对比 Compare、4 类 JOIN 双模式、多表 Union）；
+   - 右侧主预览区复用 `VirtualDataGrid`（传入 `useWorkingSteps: true` 或临时视图 `tempSheetId`）：处于透视表预览时，底部 `isTotalRow === true` 的列总计行自动套用加粗顶边线样式，双击任一数值格根据 `row.isTotalRow` 与 `sheetMeta.pivotCols` 调 `pivot_drill_detail` 打开 `PivotDrillModal`。
+5. **`ReportView`（模块化 A4 多页矢量报告工作台）**：
+   - 左侧 `360px` 模块编排栏管理全局页面参数（纵/横向、页眉文案、页码开关）与可上下排序的模块卡片流（首次打开自动初始化 `header + kpiRow + chart + summaryTable` 四段式模板）；
+   - 右侧灰底画布按 `210 : 297`（或横向 `297 : 210`）比例实时预览各模块内容（`kpiRow` 调 `query_kpi_metrics`、`summaryTable` 调 `query_sheet_page`、`chart` 直接挂载受控 ECharts 组件实例而非注入原始 SVG HTML 字符串、`markdownNotes` 经 `markdownSanitizer` 渲染纯安全 React 节点树，全程零 `dangerouslySetInnerHTML`）；
+   - 点击「导出矢量 PDF」或按 `Ctrl/Cmd+P` 打印时，先对报告中所有 `chart` 模块调用 `svgChartExporter` 提取纯净 `<svg>` 字符串填入 `ReportDocumentSpec`，随后调用 `export_vector_pdf`（打印时传 `printPreview: true`）在 Rust Typst 沙箱内毫秒级编译多页矢量 PDF 并落盘或唤起系统原生打印面板。
+
+### 5.4 全站快捷键焦点仲裁状态机
+
+```mermaid
+flowchart TD
+    Key["全局 keydown 事件捕获"] --> EscTop{"按键为 Esc?"}
+    EscTop -->|"是"| EscStack["按浮层栈自顶向下关闭最顶层并 stopPropagation:\n二次确认框 -> 导出/明细模态框 -> 体检/审计抽屉\n-> 浮动搜索条 -> 正在编辑的单元格"]
+    EscTop -->|"否"| ModalCheck{"存在顶层二次确认框 / 模态框?"}
+    ModalCheck -->|"是"| IgnoreGlobal["交由弹窗内部处理"]
+    ModalCheck -->|"否"| KeyKind{"按具体组合键精细化焦点仲裁 (严格对齐 SRS §4.4)"}
+    KeyKind -->|"Ctrl/Cmd + O"| OpenFile["preventDefault + 触发原生多选导入对话框 (不受输入框或文本选区影响)"]
+    KeyKind -->|"Ctrl/Cmd + P (处于 /report)"| PrintReport["preventDefault + 调 export_vector_pdf(printPreview:true) 唤起系统打印"]
+    KeyKind -->|"Ctrl/Cmd + F (含表格视图)"| OpenSearch["preventDefault + 展开并聚焦当前表格浮动搜索条"]
+    KeyKind -->|"Ctrl/Cmd + C"| CopyCheck{"焦点在 input/textarea/contenteditable\n或 window.getSelection() 非折叠选区?"}
+    CopyCheck -->|"是"| NativeCopy["放行系统默认文本复制 (如复制公式栏文本)"]
+    CopyCheck -->|"否"| CopyRange["若存在表格逻辑选区 -> 调 copy_sheet_range 写剪贴板"]
+    KeyKind -->|"Ctrl/Cmd + Z / Y / Cmd+Shift+Z"| UndoCheck{"焦点在可编辑 input/textarea/contenteditable?"}
+    UndoCheck -->|"是"| NativeUndo["放行输入框原生文本撤销/重做"]
+    UndoCheck -->|"否"| UndoCtx["DataSourceView(编辑态) -> undo/redo_cell_edit\nProcessView -> undo_step"]
+```
+
+### 5.5 视觉设计 Token 体系与明暗无缝映射
+
+全局样式在 `:root`（浅色）与 `html.dark`（深色）上定义语义化 CSS 变量，同步绑定 Tailwind 配置、AG Grid 33 `--ag-*` 变量及 ECharts 主题参数，确保切换瞬间零白块闪烁：
+
+| 语义 Token 名称 | 浅色模式（Light）色值 | 深色模式（Dark）色值 | 应用组件范围 |
+| :--- | :---: | :---: | :--- |
+| `--ts-bg-canvas` | `#f8fafc`（Slate 50） | `#0b0f19` | 应用底层背景、报告预览底衬 |
+| `--ts-bg-surface` | `#ffffff` | `#0e1524` | 主工作区面板、表格实底背景、配置面板 |
+| `--ts-bg-elevated` | `#f1f5f9`（Slate 100） | `#111827` | 侧边栏、状态栏、模态弹窗主体、偶斑马纹行（`#0f172a`） |
+| `--ts-bg-header` | `#f1f5f9` | `#162032` | AG Grid 表头、分组栏、筛选浮层头部 |
+| `--ts-border-subtle` | `#e2e8f0`（Slate 200） | `#1e293b` | 单元格水平/垂直格网分割线、列表内分隔线 |
+| `--ts-border-strong` | `#cbd5e1`（Slate 300） | `#334155` | 输入框边框、弹窗外框、冻结列分隔线 |
+| `--ts-text-primary` | `#0f172a`（Slate 900） | `#f1f5f9` | 单元格正文、标题、主按钮标签（对比度 `> 13:1`） |
+| `--ts-text-secondary` | `#475569`（Slate 600） | `#94a3b8` | 辅助说明、状态栏次要信息、行号（对比度 `≥ 5.2:1`） |
+| `--ts-accent-primary` | `#2563eb`（Blue 600） | `#3b82f6`（Blue 500） | 主操作按钮、当前命中搜索描边、选区边框 |
+| `--ts-badge-formula` | `#16a34a`（Green 600） | `#22c55e`（Green 500） | 未修改公式单元格右上角三角标记 |
+| `--ts-badge-edited` | `#d97706`（Amber 600） | `#f59e0b`（Amber 500） | 受控编辑覆写单元格右上角三角标记 |
+
+**8 套内置专业图表调色板基准色序（`chartOptionBuilder.ts`）**：
+- `business`（商务经典）：`#2563eb`, `#0ea5e9`, `#14b8a6`, `#6366f1`, `#8b5cf6`, `#f59e0b`
+- `tech`（科技青靛）：`#06b6d4`, `#3b82f6`, `#8b5cf6`, `#10b981`, `#f43f5e`, `#eab308`
+- `morandi`（莫兰迪雅致）：`#6b8e9b`, `#8fa89b`, `#c49a84`, `#9e8fb2`, `#b8a88a`, `#7c8b99`
+- `sunset`（日落暖调）：`#ea580c`, `#f97316`, `#f59e0b`, `#e11d48`, `#d946ef`, `#8b5cf6`
+- `ocean`（深海蔚蓝）：`#0284c7`, `#0369a1`, `#0891b2`, `#0d9488`, `#2563eb`, `#4f46e5`
+- `purple`（极光紫韵）：`#7c3aed`, `#9333ea`, `#c026d3`, `#6366f1`, `#ec4899`, `#3b82f6`
+- `emerald`（森林翠绿）：`#059669`, `#10b981`, `#0d9488`, `#65a30d`, `#0284c7`, `#eab308`
+- `amber`（琥珀流金）：`#d97706`, `#f59e0b`, `#ea580c`, `#ca8a04`, `#0d9488`, `#2563eb`
+（所有色板支持按 HSL 明度通道在 `20% ~ 80%` 范围动态插值计算，并统一为 `series.label` 注入 `textBorderWidth: 3`、`textBorderColor: isDark ? '#0f172a' : '#ffffff'`、`color: isDark ? '#f8fafc' : '#0f172a'`。）
+
+---
+
+## 6. 性能工程、并发控制与内存治理架构
+
+### 6.1 全量 15 项性能 SLA 分层耗时预算拆解
+
+严格对齐 [`SRS.md §6.1.1`](SRS.md) `PERF-01 ~ PERF-15` 指标，将每一条端到端耗时拆解至后端执行层、IPC 序列化层与前端渲染层进行硬预算管控：
+
+| SLA 编号 | 业务场景（15 列基准数据集） | 总预算上限 | Rust / DuckDB 层预算 | IPC 传输预算 | 前端渲染预算 | 核心技术保障手段 |
+| :--- | :--- | :---: | :---: | :---: | :---: | :--- |
+| **PERF-01** | 应用冷启动至首屏可交互 | `≤ 1.5 s` | `≤ 350 ms` | `≤ 40 ms` | `≤ 1,110 ms` | `workspace_init` 仅读元数据表；次级重型视图与 Typst 字体库全部懒加载 |
+| **PERF-02** | 10 万行 CSV 流式导入至首屏 | `≤ 2.0 s` | `≤ 1,650 ms` | `≤ 50 ms` | `≤ 300 ms` | 零拷贝字节切片解析 + DuckDB `Appender` 每 10,000 行批刷盘 |
+| **PERF-03** | 100 万行 CSV（150 MB）导入至首屏 | `≤ 12.0 s` | `≤ 11,400 ms` | `≤ 100 ms` | `≤ 500 ms` | 流式扫描列画像 + `Appender` 批量写入，前端仅拉首屏 200 行 |
+| **PERF-04** | 5 万行带格式公式 `.xlsx` 导入 | `≤ 3.5 s` | `≤ 3,150 ms` | `≤ 80 ms` | `≤ 270 ms` | `calamine` + `quick-xml` 单遍提取格式表，仅不相等格写入稀疏 `m_` 表 |
+| **PERF-05** | 100 万行连续快速虚拟滚屏 | `≥ 55 fps` / 块 `≤ 80 ms` | `≤ 45 ms` | `≤ 15 ms` | `≤ 20 ms` | `__row_id` 主键定位 + 本页 200 行 `m_` 点查；AG Grid DOM 行池复用 |
+| **PERF-06** | 100 万行全表关键词搜索 | `≤ 800 ms` | `≤ 700 ms` | `≤ 50 ms` | `≤ 50 ms` | DuckDB 多线程向量化字符串扫描 + `LIMIT 10000` 命中坐标截断 |
+| **PERF-07** | 100 万行单列筛选或多列排序 | `≤ 1.5 s` | `≤ 1,350 ms` | `≤ 40 ms` | `≤ 110 ms` | 直接在伴生 `n_<i> DOUBLE` / `d_<i> BIGINT` 列上执行 SIMD 比较与归并排序 |
+| **PERF-08** | 100 万行 AST 复合表达式物化 | `≤ 2.0 s` | `≤ 1,850 ms` | `≤ 40 ms` | `≤ 110 ms` | AST 直接编译为原生 DuckDB 向量化列算子，零逐行脚本解释器开销 |
+| **PERF-09** | 100 万行 2 级行 × 列交叉 × 3 度量透视 | `≤ 1.5 s` | `≤ 1,350 ms` | `≤ 40 ms` | `≤ 110 ms` | `GROUPING SETS` 单遍并行哈希聚合同时产出主体格与三类总计 |
+| **PERF-10** | 100 万行透视双击源明细下钻 | `≤ 600 ms` | `≤ 480 ms` | `≤ 30 ms` | `≤ 90 ms` | 确定性谓词下推物化 `tv_<uuid>` 并立即返回首页 200 行虚拟页 |
+| **PERF-11** | 50 万 vs 50 万行基准对比 / 4 类 JOIN | `≤ 3.5 s` | `≤ 3,250 ms` | `≤ 50 ms` | `≤ 200 ms` | 规范化键分区窗口计数 + 并行哈希 `FULL OUTER JOIN` |
+| **PERF-12** | 100 万行 11 类只读体检扫描 | `≤ 4.0 s` | `≤ 3,800 ms` | `≤ 60 ms` | `≤ 140 ms` | 多规则合并为单遍向量化聚合表达式 + 近似/精确分位数下推 |
+| **PERF-13** | 100 万行图表分组聚合绘制 | `≤ 1.0 s` | `≤ 750 ms` | `≤ 40 ms` | `≤ 210 ms` | 后端分组压缩至 `≤ 2,000` 点位后交由 ECharts Canvas 渲染 |
+| **PERF-14** | 10 页含 4 矢量图与 300 行表 PDF 编译 | `≤ 500 ms` | `≤ 360 ms` | `≤ 70 ms` | `≤ 70 ms` | 字体槽位内存常驻缓存 + 增量编译生成 PDF 字节流 |
+| **PERF-15** | 任意长耗时任务点击取消响应 | `≤ 300 ms` | `≤ 240 ms` | `≤ 20 ms` | `≤ 40 ms` | `CancellationToken` + 专属数据库连接 `InterruptHandle::interrupt()` |
+
+### 6.2 DuckDB 单写多读连接池与零竞态任务取消架构
 
 ```mermaid
 flowchart LR
-    subgraph Registry["TaskRegistry (Mutex: active_tasks + cancelled_before_register TTL 60s)"]
-        T1["taskId-A (R / RW 独立读连接)\nCancellationToken + InterruptHandle-R1"]
-        T2["taskId-B (W 长写入导入/物化)\nCancellationToken + InterruptHandle-W"]
+    subgraph TR["TaskRegistry (Mutex: active_tasks + cancelled_before_register [TTL 60s])"]
+        EntryR["读任务条目 (R / RW计算段)\nCancellationToken + 克隆读连接 InterruptHandle"]
+        EntryW["写任务条目 (W 导入/步骤物化)\nCancellationToken + 专用写连接 InterruptHandle"]
     end
 
-    WriteReq["写操作 IPC (W)\n(导入/编辑/步骤物化/删表)"] --> WriteMu["Mutex<Connection>\n专用写连接 (ACID 串行提交)"]
-    ReadReq["读操作 / RW 计算段"] --> Clone1["Connection::try_clone()\n独立短生命周期读连接"]
+    CmdW["W 命令 (导入/编辑/步骤/删表)"] --> WriteConn["Mutex<Connection>\n唯一专用写连接 (ACID 串行)"]
+    CmdR["R 命令 / RW 重计算段"] --> ReadClone["Connection::try_clone()\n每请求独立读连接"]
+    CmdCancel["cancel_task(taskId)"] --> TR
 
-    Cancel["cancel_task(taskId)"] -->|"精准命中并触发"| Registry
-    T1 -.->|"interrupt()"| Clone1
-    T2 -.->|"interrupt() + ROLLBACK"| WriteMu
-    WriteMu --> DB[("workspace.duckdb\n进程内单一数据库实例")]
-    Clone1 --> DB
+    EntryR -.->|"精准 interrupt() 目标读连接\n不影响其他并发滚屏请求"| ReadClone
+    EntryW -.->|"interrupt() + Appender 丢弃 + ROLLBACK"| WriteConn
+    WriteConn --> DuckFile[("workspace.duckdb\n进程内共享存储实例")]
+    ReadClone --> DuckFile
 ```
 
-- **写串行与 `W` 长任务取消**：所有 `W` 命令在专用写连接上按 ACID 事务串行提交，彻底消除元数据锁冲突；导入与步骤物化等长写命令在进入事务前向 `TaskRegistry` 登记 `CancellationToken` 与写连接当前 `InterruptHandle`，流式 `Appender` 每 10,000 行检查一次令牌，取消时立即 `interrupt()` 当前 SQL 并 `ROLLBACK` 回滚事务、删除未提交暂存表；
-- **读并发与 `RW` 两段隔离**：所有 `R` 命令及 `RW`（下钻、对比、JOIN/Union）的重计算阶段均在 `Connection::try_clone()` 独立读连接上执行，取消目标 `taskId` 仅中断其专属读连接而绝不误杀并行运行的滚屏分页；`RW` 进入短写事务注册 `temp_views` 前二次检查 `token.is_cancelled()`，若已取消则直接丢弃结果不写盘；
-- **先取消后注册竞态防护**：`TaskRegistry` 维护短期预取消集合 `cancelled_before_register: HashMap<String, Instant>`（TTL 60 秒）。若前端在后台线程尚未完成 `register(taskId)` 前即发出 `cancel_task(taskId)`，先将其记录入该集合；当任务线程随后调用 `register(taskId)` 时若命中则立即返回 `CANCELLED`，杜绝取消信号丢失；所有句柄通过 Rust RAII Drop Guard 在返回或 `panic` 时 100% 自动注销与释放。
+1. **读写隔离零锁阻塞**：所有分页滚屏、表内搜索、列去重值、体检、图表聚合及对比/关联的重计算阶段均通过 `Connection::try_clone()` 创建独立轻量连接并发执行；即使后台正在执行耗时 3 秒的 50 万行双表对比，用户在另一标签页滚动表格依然零等待（`≤ 80 ms`）。
+2. **三类任务精准取消机制**：
+   - **`R` 类任务**：调用专属克隆连接的 `InterruptHandle::interrupt()`，DuckDB 内核在当前向量批次（2,048 行）边界立即抛出中断错误，RAII 守卫释放连接；
+   - **`RW` 类任务**：由于进程内 `Connection::try_clone()` 共享同一 DuckDB MVCC 实例，第一阶段直接在专属克隆连接上通过 `CREATE TABLE tv_<uuid> AS SELECT ...` 流式物化互不冲突的私有未登记表（零 Rust 内存行缓冲，若收到取消信号立即中断并由 `TempTableGuard` 执行 `DROP TABLE IF EXISTS tv_<uuid>`）；第二阶段获取专用写连接互斥锁仅用 `< 2 ms` 向 `temp_views` 元数据表插入一行登记记录（进入写锁前二次检查 `token.is_cancelled()`），实现零内存峰值与零读锁阻塞；
+   - **`W` 类长事务任务**：流式解析与 `Appender` 循环每写入 `10,000` 行检查 `token.is_cancelled()`，同时向 `TaskRegistry` 挂载当前写连接 `InterruptHandle`；一旦触发取消，立即执行 `ROLLBACK` 销毁未提交表块。
+3. **先取消后注册竞态防护（`cancelled_before_register`）**：当用户在极短时间内（如 `< 5 ms` 快速连切工作表）先发出了 `cancel_task(taskId)` 而工作线程尚未执行到 `registry.register(taskId)` 时，`cancel_task` 将该 `taskId` 记入带 `60 秒` 过期清理的 `cancelled_before_register` 哈希表；随后工作线程调用 `register(taskId)` 检测到命中即刻短路返回 `AppError::Cancelled`，实现 100% 确定性取消。
 
-### 5.3 前端零卡顿与内存防泄漏约束
+### 6.3 内存封顶与反压治理
 
-1. **恒定内存模型**：Zustand 全局 Store 绝不存行数组，仅存轻量元数据；AG Grid `maxBlocksInCache = 25` 将 DOM 与行缓存锁死在 ~5,000 行；前端堆内存恒定 `< 250 MB`。
-2. **React 19 渲染性能纪律**：组件渲染主体保持纯函数；派生数据（当前激活表、字段冲突提示、差异统计汇总）直接在 Render 阶段即时推导，禁止使用冗余 `useState + useEffect` 二次同步引发额外重绘；AG Grid `columnDefs`、`defaultColDef`、`getRowId` 与回调统一使用 `useMemo`/`useCallback` 稳定引用；严禁在单元格渲染器内嵌套 ECharts 实例。
-3. **异步卸载清理**：所有前端异步请求在组件卸载或用户快速切换表时主动调用 `cancel_task(taskId)` 并通过取消标志忽略过期回调，彻底杜绝竞态覆盖与卸载后状态更新告警。
+- **前端恒定内存天花板（`< 250 MB`）**：Zustand 仅存表级描述；AG Grid `maxBlocksInCache: 25` 超出窗口自动驱逐旧块；ECharts 导出 SVG 使用离屏 `<div>` 渲染提取字符串后同步 `dispose()` 并移出 DOM；兜底 Worker 每 `50,000` 行等待后端 `import_raw_workbook` 确认落盘后再解析下一片（流控反压），空闲 `30 秒` 自动 `worker.terminate()`。
+- **后端 Out-of-Core 外部溢写**：DuckDB `memory_limit` 严格锁定不超过 `min(40% 物理内存, 4 GB)`，当在 8 GB 内存轻薄本上对 100 万行宽表执行多级透视或 `FULL OUTER JOIN` 时，自动向 `$APPDATA/com.zhanglx.tablesmith/tmp/` 溢写压缩块完成计算，绝不引发系统级内存枯竭。
 
 ---
 
-## 6. 安全架构、纵深防御与异常处理
+## 7. 安全架构、STRIDE 威胁模型与纵深防御实现
 
-### 6.1 信任边界与校验关卡数据流
+### 7.1 信任边界与四道强制校验关卡
 
 ```mermaid
 flowchart LR
-    Untrusted["非受信输入源\n(本地外部文件 / 剪贴板 / WebView IPC 参数 / 报表 Markdown)"] --> G1["关卡 1: 入口门禁\n扩展名白名单 + 大小上限\nPathBuf 规范化 + 加密头拒绝"]
-    G1 --> G2["关卡 2: 解析器防爆\nJSON<=512层 / YAML节点预算\nXML禁XXE+DTD预算 / 流式取消"]
-    G2 --> G3["关卡 3: 查询与表达式安全\n物理表ID隔离 + 参数化SQL\nAST 27函数白名单(零eval)"]
-    G3 --> G4["关卡 4: 输出与沙箱隔离\n文件名清洗 + 防覆盖递增\nTypst无读盘沙箱 + 脱敏日志"]
-    G4 --> SafeOut["安全工作区与防覆盖产物"]
+    Untrusted["非受信输入面\n1. 外部异构文件/压缩包\n2. 系统剪贴板文本/HTML\n3. WebView IPC 参数\n4. 报告 Markdown 与图表 SVG"] --> Gate1["关卡 1: I/O 与路径边界守卫\n扩展名白名单 / 文件<=200MB\ncanonicalize 防符号链接越界\n加密头拦截 / 防覆盖递增"]
+    Gate1 --> Gate2["关卡 2: 流式解析防爆门禁\nBoundedZipReader <=1GB\nJSON<=512层 / YAML节点配额\nXML禁XXE+内部DTD配额 / 列<=1024"]
+    Gate2 --> Gate3["关卡 3: 存储与计算隔离\nDuckDB 禁外部访问\n随机十六进制表名 + 100%参数化SQL\n27函数白名单 AST 编译器 (零eval)"]
+    Gate3 --> Gate4["关卡 4: 交付沙箱与隐私防泄\nTypstWorld 纯内存无读盘沙箱\n脱敏同步擦除 display/formula\n日志零业务数据 + Gitleaks 门禁"]
+    Gate4 --> Trusted["受保护本地工作区与安全交付产物"]
 ```
 
-### 6.2 Tauri 2 Capabilities 与 WebView CSP 安全基线
+### 7.2 `tauri.conf.json` CSP 与 `capabilities/default.json` 精确安全基线
 
-- **最小权限配置（`src-tauri/capabilities/default.json`）**：
-  - 仅授予主窗口 `core:default`、`dialog:default`、`shell:default`（仅允许受控打开资源，**严格不包含 `shell:allow-execute` 任意命令执行权限**）及严格限定作用域（`$APPDATA/**`、`$DOWNLOAD/**`、`$DOCUMENT/**` 与用户对话框授权路径）的 `fs:default`；
-  - 严禁配置 `fs:allow-all`、`shell:allow-execute` 或开放远程 HTTP `fetch` 权限。
-- **WebView 内容安全策略（CSP）**：禁止加载远程脚本与外链资源（`default-src 'self'`、`connect-src 'self' ipc: http://ipc.localhost`、`object-src 'none'`），确保离线运行且阻断第三方脚本注入。
+1. **生产级内容安全策略（`src-tauri/tauri.conf.json`）**：
+   ```json
+   {
+     "app": {
+       "withGlobalTauri": false,
+       "security": {
+         "csp": "default-src 'self'; script-src 'self'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' asset: https://asset.localhost data: blob:; connect-src 'self' ipc: http://ipc.localhost; object-src 'none'; base-uri 'self'; form-action 'none'; frame-ancestors 'none'"
+       }
+     }
+   }
+   ```
+   （注：显式设置 `withGlobalTauri: false`，所有 Tauri 能力仅允许通过编译期打包的受控 ES Module 导入，阻断运行时控制台或注入脚本直接读取全局 `window.__TAURI__` 对象；`connect-src` 物理封死一切公网 HTTP/WebSocket 外联。）
 
-### 6.3 十大攻击面纵深防御实现细节
+2. **最小权限声明（`src-tauri/capabilities/default.json`）**：
+   ```json
+   {
+     "$schema": "../gen/schemas/desktop-schema.json",
+     "identifier": "default",
+     "description": "Least-privilege capability baseline for Tablesmith V1.0.0",
+     "windows": ["main"],
+     "permissions": [
+       "core:default",
+       "dialog:allow-open",
+       "dialog:allow-save",
+       {
+         "identifier": "fs:scope",
+         "allow": [
+           { "path": "$APPDATA/**" },
+           { "path": "$DOWNLOAD/**" },
+           { "path": "$DOCUMENT/**" }
+         ]
+       }
+     ]
+   }
+   ```
+   （注：所有业务文件导入、导出与「在文件夹中显示」均收敛通过 Rust `commands/` 受控函数执行，不向前端开放宽泛的 `$HOME/**` 任意直接读写或 `shell:allow-execute`。）
 
-| 序号 | 攻击面 | 工程级防御实现 |
-| :---: | :--- | :--- |
-| 1 | **路径穿越与目录越界** | 拒绝含 `..` 穿越段、非法控制字符或未在白名单内的路径；导出文件名经 `sanitize_export_file_name` 过滤 `[\\/:*?"<>|]` 与空字节，所有写入（含 `export_dataset`/`export_vector_pdf`/`save_file`/`save_binary_file`）仅允许写入 `$APPDATA`、系统默认下载/文档目录，或经 `pick_export_dir` 写入受信任 `workspace_meta.authorized_export_dirs` 的用户授权目录（绝不采信前端 `localStorage` 伪造路径） |
-| 2 | **SQL 注入** | 所有物理表名由随机十六进制 ID 构造，列名映射为内部编号 `c_<i>`/`n_<i>`/`d_<i>`；所有筛选条件、搜索词、替换值、单元格编辑值全部走 DuckDB 绑定参数，零字符串拼接 |
-| 3 | **表达式代码注入** | 白名单词法+语法 AST 解析器；拒绝一切未注册函数、属性访问与系统调用；完全不使用 JS `eval`、`new Function` 或动态 SQL 执行 |
-| 4 | **XML XXE 与 DTD 实体放大** | 解析前阻断含 `DOCTYPE ... SYSTEM/PUBLIC` 的文档；解析器禁用外部实体回源与网络解析；内部 DTD 实体展开强制累计节点预算上限（`200,000 + text.len() × 20`，嵌套深度 `≤ 64`），超限立即报 `MALICIOUS_CONTENT` |
-| 5 | **YAML 别名炸弹** | `failsafe` 模式 + 递归别名展开计数器，节点预算超过 `200,000 + text.len() × 20` 立即中断并释放缓冲 |
-| 6 | **JSON 深嵌套栈溢出** | 手写迭代/深度受控解析器，显式维护 `depth <= 512`，超过立即中止返回明确错误 |
-| 7 | **文件伪装与加密容器 DoS** | 读取前先查 `std::fs::metadata().len() <= 200 MB`；解析 OLE/ZIP 容器头检测加密标记直接返回 `ENCRYPTED_FILE`；剪贴板文本限制 `<= 20 MB` |
-| 8 | **报表 XSS 与 Typst 模板注入** | 前端禁 `dangerouslySetInnerHTML`；受限 Markdown 剥离全部 HTML 标签；Typst 编译前转义全部控制字符，并在自定义 `TypstWorld` 沙箱中禁止任意磁盘读取 |
-| 9 | **导出静默覆盖与数据损毁** | 磁盘源文件仅以只读句柄打开；导出路径经 `get_unique_filepath` 原子探测防覆盖递增（最多 10,000 次），并先写临时文件再原子重命名防半写损坏 |
-| 10 | **敏感数据与密钥泄露** | Rust 错误与日志严禁打印业务单元格明文或完整磁盘敏感路径（`datasets.source_path_hash` 仅存 SHA-256）；提交前强制通过本地 `gitleaks git --staged --redact=100` 零泄露扫描 |
+### 7.3 STRIDE 十二大攻击面纵深防御实现矩阵
 
-### 6.4 结构化错误处理映射表（`AppError`）
+| 序号 | STRIDE 类别 | 具体威胁与攻击向量 | Rust / 前端硬性防御实现细节（`security.rs` 及各子系统） |
+| :---: | :---: | :--- | :--- |
+| 1 | Tampering / Elevation | **导出目录穿越与符号链接（Symlink / NTFS Junction）逃逸** | `validate_export_target(target_path)` 先校验 `target_path` 本身若已存在 `std::fs::symlink_metadata` 且 `file_type().is_symlink()`（包含悬空文件级 Symlink）立即拒绝返回 `PERMISSION_DENIED`；再提取父目录调用 `std::fs::canonicalize()` 解析全部目录级符号链接/NTFS Junction 后的真实物理路径，验证其严格位于 `$APPDATA`、系统默认 `Downloads`/`Documents` 或 `workspace_meta.authorized_export_dirs` 真实路径前缀之下；拒绝任何 `..` 段、UNC 远程网络路径（`\\server\share`）及未授权目录。 |
+| 2 | Tampering | **覆盖用户磁盘源文件或已有导出报表** | 源文件句柄强制只读；当合法普通 `target_path` 已存在同名普通文件时，`resolve_unique_path` 使用 `std::fs::symlink_metadata` 探测递增候选名 `name (k).ext`（若某递增候选名恰为文件或符号链接则一并跳过至下一序号）；落盘时使用 `OpenOptions::new().write(true).create_new(true)` 创建同目录随机后缀 `.tablesmith.tmp`、`sync_all()` 刷盘并在重命名前二次核验目标路径不存在符号链接后原子重命名。 |
+| 3 | Tampering / Info Disclosure | **SQL 注入与数据库本地文件旁路读取** | 启动连接强制执行 `SET enable_external_access = false`（彻底锁死 `read_csv_auto`、`read_parquet`、`COPY TO` 等 DuckDB 外部访问指令）；表名校验 `^[0-9a-f]{32}$`，列名固定 `c_<i>`，用户输入值 100% 走 `params_from_iter` 参数绑定。 |
+| 4 | Elevation | **表达式公式代码注入（RCE）** | `expr_ast.rs` 手写词法与递归下降解析器，仅允许 `27` 个纯计算函数枚举，括号嵌套 `≤ 64` 层，前端与后端零 `eval`、零 `new Function`。 |
+| 5 | Denial of Service | **压缩包炸弹（`.xlsx`/`.ods` ZIP Bomb）** | `BoundedZipReader` 对单工作簿累计解压流硬限 `1 GB`、单内部条目硬限 `512 MB`，超限在流读取中途即时熔断。 |
+| 6 | Info Disclosure / DoS | **XML 外部实体（XXE）与内部 DTD 指数放大** | `xml_xsd.rs` 扫描到 `<!DOCTYPE` 含 `SYSTEM` 或 `PUBLIC` 立即返回 `MALICIOUS_CONTENT`；无网络客户端依赖；内部实体替换维护累计展开节点预算 `200,000 + len * 20` 与最大递归深度 `64`。 |
+| 7 | Denial of Service | **YAML 锚点别名指数放大（Billion Laughs）** | `yaml_safe.rs` 基于 `saphyr-parser` 事件流在 `failsafe` 模式下展开锚点时累加节点计数器，超出 `200,000 + len * 20` 立即终止。 |
+| 8 | Denial of Service | **JSON 超深嵌套栈溢出与动态键宽表爆炸** | `json_stream.rs` 使用显式堆栈代替调用栈递归并限制嵌套深度 `≤ 512`；所有格式规整器限制单表最大列数 `≤ 1,024`、最大行数 `≤ 5,000,000`、单格最大字节 `≤ 1 MB`。 |
+| 9 | Tampering | **前端 JS 原型链污染（Prototype Pollution）** | 当外部数据包含列名为 `"__proto__"`、`"constructor"` 或 `"prototype"` 时，表格行数据以数组 `cells: string[]` 传输，AG Grid 列绑定使用 `"c0"`, `"c1"` 索引键，稀疏映射表使用 `Map<number, string>` 或 `Object.create(null)`。 |
+| 10 | Elevation / Info Disclosure | **报告 Markdown XSS 与 Typst 模板任意文件读取** | 前端禁用 `dangerouslySetInnerHTML`；`markdownSanitizer` 剥离全部 HTML 标签；嵌入 SVG 剥离 `<script>`/`<foreignObject>`/外部 `href`；Typst 编译前转义 `# \ * _ [ ] < > $ @ ~` 全部语法符，且 `SandboxedReportWorld::file()` 物理拒绝虚拟内存表以外的任何路径。 |
+| 11 | Tampering | **CSV 导出在下游电子表格触发公式命令注入** | 表匠自身永不执行公式；CSV 导出提供显式 `csvEscapeFormulaPrefix` 选项供对外分发不可信数据时为 `= + - @` 前置单引号防护。 |
+| 12 | Info Disclosure | **PII 脱敏残留、诊断日志泄密与命令参数注入** | 清洗/脱敏算子更新值时同步删除对应 `(row_id, col_idx)` 的 `m_` 显示与公式记录；`show_in_folder` 使用 `std::process::Command::new("explorer.exe").arg(format!("/select,{}", canonical_path))` 参数级调用而非 `cmd /c` 拼接；日志严禁写入单元格内容。 |
 
-禁止空 `try-catch` 吞错或直接向用户暴露底层 Rust Panic/SQL 堆栈。所有命令统一返回 `AppErrorPayload`：
+### 7.4 结构化异常处理、事务回滚与错误码映射（`error.rs`）
 
-| 错误码（`AppErrorCode`） | 典型触发场景 | 前端交互与恢复指引 |
-| :--- | :--- | :--- |
-| `INVALID_INPUT` | 不支持的扩展名、损坏 Recipe JSON、列重名、删光全部列 | 非自动消失错误提示，精确指出非法参数或步骤编号 |
-| `FILE_TOO_LARGE` | 单文件 > `200 MB` 或剪贴板文本 > `20 MB` | 明确提示大小上限，建议拆分文件或改用文件导入 |
-| `ENCRYPTED_FILE` | 受密码保护或加密的 Excel/WPS 工作簿 | 提示在 Excel 中取消密码保护后重新导入 |
-| `MALICIOUS_CONTENT` | JSON > 512 层、YAML 别名炸弹、XML XXE/DTD 超限 | 立即阻断并给出具体安全拦截原因，不污染工作区 |
-| `EXPRESSION_ERROR` | AST 语法错、未知列名、未注册函数、参数个数错 | 表达式输入框内联标红与位置定位，实时禁用生成按钮 |
-| `MISSING_COLUMN` | Recipe 重放预检发现第 N 步缺少依赖列 | 整批原子取消不改动表，提示「第 N 步缺少列『…』」 |
-| `CANCELLED` | 用户主动点击取消或切换视图中止长任务 | 静默复位进度态并清理临时资源，不弹报错弹窗 |
-| `FILE_LOCKED` | 目标文件正被 Excel 等外部进程独占锁定 | 提示关闭占用程序或另存副本后重试 |
-| `PERMISSION_DENIED` | 导出目录只读或无写入权限 | 提示无写入权限并引导一键切换其他导出目录 |
-| `IO_ERROR` / `DB_ERROR` | 磁盘空间不足、读取中断或数据库引擎异常 | 回滚未提交事务，展示友好中文原因与重试/空间清理引导 |
+后端严禁在业务路径使用 `.unwrap()` 或 `.expect()`（Clippy 启用 `clippy::unwrap_used` 检查），所有异常通过 `Result<T, AppError>` 向上传播，自动触发未提交数据库事务回滚与 `TempTableGuard` 清理，并向前端输出确定性的 `AppErrorPayload`：
+
+| `AppErrorCode` | HTTP 类比语义 | 后端自动清理动作 | 前端展示行为与用户恢复入口 |
+| :--- | :---: | :--- | :--- |
+| `INVALID_INPUT` | 400 参数或格式不合规 | 丢弃临时解析缓冲 | 常驻错误 Toast，指明不支持的扩展名、列重名、超 1,024 列或语法错误行列号 |
+| `FILE_TOO_LARGE` | 413 体积超限 | 不读取文件正文直接返回 | 提示单文件 `200 MB` 或剪贴板 `20 MB` 上限，引导拆分或改走文件导入 |
+| `ENCRYPTED_FILE` | 422 加密受保护容器 | 关闭只读文件句柄 | 提示文件受密码保护，引导在 Excel 中取消密码保护后重新导入 |
+| `MALICIOUS_CONTENT` | 403 安全策略熔断 | 立即中断流、销毁半成品暂存表 | 清晰说明触发的安全门禁（ZIP 膨胀、JSON 深度、YAML/XML 实体超限） |
+| `EXPRESSION_ERROR` | 400 公式编译错误 | 无状态只读返回 | 在表达式输入框内联高亮报错字符区间并显示原因，不弹全局打断式 Toast |
+| `MISSING_COLUMN` | 409 步骤预检冲突 | 零执行，原表状态 100% 保持不变 | 常驻错误 Toast 精确提示「第 k 步缺少所需列『列名』」 |
+| `CANCELLED` | 499 用户主动取消 | 中断查询、回滚写事务、删暂存表 | 隐藏进度横幅，恢复操作前界面状态，不展示错误告警 |
+| `FILE_LOCKED` | 423 外部排他写锁 | 关闭句柄 | 提示文件正被外部程序排他写入锁定，建议保存关闭外部占用后重试 |
+| `PERMISSION_DENIED` | 403 目录无写权限或越界 | 删除未完成临时文件（若有） | 提示目标目录只读或未经授权，提供「重新选择导出目录」快捷按钮 |
+| `IO_ERROR` | 500 磁盘满或设备断开 | 删除 `.tablesmith.tmp` 残片 | 提示磁盘剩余空间不足或存储介质不可用，不残留 0 字节损坏文件 |
+| `DB_ERROR` | 500 本地存储引擎异常 | 回滚事务并记录错误码至诊断日志 | 展示可操作恢复指引（如执行工作区空间整理或重试） |
+
+### 7.5 本地环形脱敏诊断日志设计（`logging.rs`）
+
+- 日志文件固定位于 `$APPDATA/com.zhanglx.tablesmith/logs/tablesmith.log`，单文件写满 `5 MB` 自动轮转为历史归档 `.log.1`、`.log.2`（连同当前活跃文件共最多保留 `3` 个日志文件，日志总磁盘占用严格封顶 `≤ 15 MB`，超出自动覆盖最旧的 `.log.2`）；
+- 每条日志格式为：`[ISO8601_UTC] [LEVEL] [target] cmd=<cmd_name> task=<task_id> rows=<count> elapsed_ms=<ms> status=<ok|err_code>`；
+- **编译期类型防泄密约束**：日志宏封装器不接收 `RawSheet`、`PageRow`、`RecipeStep` 等携带业务文本的结构体，仅允许传入数值统计量、脱敏哈希（`source_path_hash[..12]`）与枚举错误码。
 
 ---
 
-## 7. 前端状态治理、视觉体系与自动化视觉验收
+## 8. 关键架构决策记录（ADR-01 ~ ADR-10）
 
-### 7.1 分层状态管理（React 19 架构）
-
-- **Zustand 全局 Store（`useDataStore.ts`）**：仅维护全局共享元数据与偏好——`datasets: DatasetMeta[]`、`activeDatasetIndex`、`activeSheetIndex`、`recentHistory`、`theme`、`systemDark`、`tableZoom`、`valueMode`、`toasts`、`workspaceBytes`、`isInitialized`。
-- **局部组件 State**：搜索框内容、矩形选区坐标、筛选草稿、表达式编辑草稿、弹窗显隐与表单输入全部下沉至组件局部 `useState` / `useReducer`。
-- **副作用边界**：`useEffect` 仅用于同步外部系统（ECharts 挂载销毁、键盘快捷键监听、Tauri 原生文件拖放事件订阅、AG Grid API 联动），100% 返回清理函数。
-
-### 7.2 暗黑模式 CSS Tokens 与 AG Grid 深度穿透
-
-- 全局通过 `html.dark` 驱动，色阶固定：主背景 `#0b0f19`、容器 `#0e1524` / `#111827`、表头 `#162032`、边框 `#1e293b` / `#334155`、主文字 `#f1f5f9`、次文字 `#94a3b8`。
-- `src/index.css` 完整覆盖 AG Grid 33 `--ag-*` 主题变量及原生表单控件 `color-scheme`，保证零局部白块；表头列宽拖拽热区完全内置于表头格内（`10px`，`ew-resize`）；筛选按钮使用独立 SVG `mask-image`，筛选输入框左留白 `26px` 防图标文字重叠。
-
-### 7.3 工业级桌面端视觉自动化验收流水线
-
-每次涉及界面布局、配色、排版或图表改动前必须通过桌面端真机视觉门禁：
-
-- **运行方式**：先执行 `cd tablesmith && npx tauri build --no-bundle` 构建 Release 桌面可执行文件，再运行全局命令 `tablesmith-verify`（脚本 [`tools/verify-ui.cjs`](../../tools/verify-ui.cjs)，底层复用 [`tools/lib/desktop-app.cjs`](../../tools/lib/desktop-app.cjs)）。
-- **强隔离执行**：为 `tablesmith.exe` 自动分配临时 WebView2 用户目录与随机 CDP 调试端口，通过原生拖放载入脱敏测试文件，验证结束强保证关闭进程并删除临时目录，绝不污染用户真实工作区。
-- **五大 P0 必查截屏场景**（须完成像素级人工/AI 逐图检查）：
-  1. `01_datasource_grid_dark.png`（`/` 暗黑模式）：AG Grid 纯黑背景、垂直网格线、高对比度斑马纹、底部状态栏；
-  2. `02_chart_view_dark.png`（`/chart` 暗黑模式）：多序列柱状/组合图 + 3px WCAG AA 动态光晕数值标签；
-  3. `03_pivot_view_dark.png`（`/process` 暗黑模式）：四象限多值透视配置、源表字段绑定、结果表与无遮挡状态栏；
-  4. `04_report_view_dark.png`（`/report` 暗黑模式）：暗黑操作台 + 标准 A4 纸张分页预览、KPI 与矢量图表层次；
-  5. `05_chart_view_light.png`（`/chart` 浅色复测）：浅色灰底白卡对比度与侧边栏 Icon 分段控制器回归。
-
----
-
-## 8. 关键架构决策记录（ADR）
-
-| 编号 | 决策主题 | 最终选型 | 备选方案对比与核心权衡理由 | 已知代价与重新评估条件 |
+| ADR 编号 | 决策议题 | 选定方案 | 备选方案对比与核心工程权衡 | 已知代价与重评触发条件 |
 | :--- | :--- | :--- | :--- | :--- |
-| **ADR-01** | 应用运行形态 | **纯 Tauri 2.0 桌面应用** | 同时支持浏览器端会引入大量环境嗅探分支、浏览器文件下载限制与内存天花板，破坏本地隐私与百万行能力 | 无法通过浏览器 URL 直接打开；除非独立立项云端 SaaS 产品，否则不重新评估 |
-| **ADR-02** | 百万行本地引擎 | **Rust 嵌入式 DuckDB + 三通道保真表** | SQLite 面向行存储，在百万行宽表透视聚合与大表对比下性能显著落后；Polars 对持久化工作区与随机单行覆写更新支持较弱；DuckDB 原生列式向量化引擎兼顾 ACID 持久化与 Out-of-Core 防 OOM | 安装包体积增加约 15~25 MB、Rust 首次全量编译时间较长；若极端包体受限可评估裁剪扩展特性 |
-| **ADR-03** | 百万行前端表格 | **AG Grid 33 Community `infinite` 块级虚拟分页** | AG Grid Enterprise Server-Side Row Model 需要商业授权费；自研百万行表格开发与列宽/筛选/无障碍细节维护成本过高 | `infinite` 模式不支持原生树状分组行折叠，多层级透视结果在后端按展平维度表输出 |
-| **ADR-04** | Excel 公式双读取策略 | **xlsx 由 Rust `calamine` 原生读取；xls / xlsb 由 SheetJS 补充稀疏公式** | `calamine` 在 xlsx 上公式解析与桌面 Excel 实测 100% 一致，但对二进制 xls/xlsb 的共享公式、`_xlfn.` 前缀与跨表引用存在缺陷 | 需维护 `needsFormulaBytes` + `append_sheet_formulas` 补写通道；当上游 `calamine` 完整修复 xls/xlsb 公式解码后统一收口至 Rust |
-| **ADR-05** | 多页矢量 PDF 引擎 | **Rust 嵌入式 Typst 矢量排版内核 + 内嵌 ECharts SVG** | 浏览器页面位图截图（Canvas 截屏拼图）会导致文字不可选中、文件体积大且跨页硬截断；调用系统 Chrome/WebView2 Print-to-PDF 跨平台页眉页脚与分页行为不一致且依赖外部运行时 | 需维护报表模块到 Typst 的安全转义生成器并内嵌 SIL OFL-1.1 开源中文字体子集；若未来需求扩展至自由矢量图形编辑再行评估 |
-| **ADR-06** | 半结构化文本保真策略 | **手写 JSON 保真解析 + YAML `failsafe` + XML/HTML 纯文本保真** | 标准 `JSON.parse` 会不可逆丢失 > $2^{53}$ 整数精度与 `1.50` 尾随零；YAML 默认 Schema 会静默篡改邮编/十六进制/布尔词/日期；HTML 表格自动转数字会损坏前导零 | 需自行维护保真解析器与 512 层深度/节点展开预算安全限流，由难点语料单测锁死正确性 |
-| **ADR-07** | 表达式计算列实现 | **白名单 AST 解析 → 编译为参数化 DuckDB SQL** | 动态脚本文本 `eval` 存在严重安全注入风险且无法下推百万行引擎；直拼 SQL 存在 SQL 注入风险 | 新增函数须在 AST 白名单显式注册，换取零注入风险、静态位置报错与百万行向量化求值 |
-| **ADR-08** | 引擎并发与取消架构 | **单实例 DuckDB：专用写连接串行 + `try_clone()` 独立读连接隔离中断** | 全局单连接加锁会导致长耗时透视阻塞表格滚屏；多进程/多数据库实例会产生复杂同步锁与内存翻倍 | 写操作严格串行（导入/保存单表毫秒~秒级可接受），换取零元数据锁冲突与单查询毫秒级精准取消 |
-| **ADR-09** | 跨平台零成本分发 | **Windows NSIS/MSI/便携版 + macOS 免费 Ad-hoc 签名通用 `.dmg`** | 购买 Apple Developer 账号需持续年费并增加 CI 私钥托管安全风险 | macOS 首次启动需按指南右键打开或 `xattr -cr` 绕过 Gatekeeper；若面向大规模商业公开发行再评估接入 Apple 公证 |
+| **ADR-01** | 产品运行宿主 | **纯 Tauri 2.12 原生桌面应用** | Electron 安装包超 150 MB 且基础内存高；同时维护 Web 浏览器版受限于浏览器内存上限与文件沙箱且需写大量双轨分支 | 不支持网页端免安装即开；仅当未来单独立项云端协作产品线时另建工程 |
+| **ADR-02** | 本地分析与持久化内核 | **Rust 静态内嵌 DuckDB 1.2 + 三通道保真表** | 前端 JS 数组在 >10 万行即卡顿 OOM；SQLite 行存模式在百万行多维透视与双表 `FULL JOIN` 上慢一个数量级；纯内存 Polars 缺乏单格覆写事务与持久化工作区 | 二进制体积增加约 18 MB、Rust 首次冷编译耗时较长；通过 CI 缓存编译产物化解 |
+| **ADR-03** | 百万行数据表格组件 | **AG Grid 33.3 Community `infinite` 虚拟行模型** | `ag-grid-enterprise` 存在商业授权成本与合规限制；自研虚拟Canvas/DOM 表格在列宽拖拽、无障碍与复杂剪贴板上维护成本极高 | 社区版 `infinite` 不含原生树形折叠行，透视多级行维度采用展平维度列 + 底部 `__is_total_row` 标记呈现 |
+| **ADR-04** | 电子表格解析与公式提取分工 | **Rust `calamine 0.39` + `quick-xml` 为主，隔离 Worker `SheetJS 0.20.3` 仅作罕见兜底与 `xls`/`xlsb` 公式补读** | 纯 SheetJS 在接近 200 MB 大文件上 JS 堆峰值高且慢；纯 `calamine` 对老旧二进制 BIFF8 `.xls`/`.xlsb` 中的共享公式与跨表引用暂未全量解码 | 需保留受限 Worker 补写通道（`append_sheet_formulas`）；待上游纯 Rust 库完整覆盖 BIFF 公式后可彻底移除 Worker |
+| **ADR-05** | 多页报告 PDF 生成方案 | **Rust 嵌入式 `Typst 0.15.1` 沙箱内核 + 内嵌 ECharts 矢量 SVG** | `html2canvas + jsPDF` 输出栅格位图导致文字模糊不可搜索、文件巨大且长表跨页硬切断；调用系统打印转 PDF 跨操作系统分页与页眉页脚不一致 | 需维护 `ReportDocumentSpec` 到 Typst 标记的安全转义编译器并随包携带约 6~8 MB 开源中文字体子集 |
+| **ADR-06** | 半结构化格式原始值保真 | **自研流式 JSON 文本解析 + `saphyr-parser` `failsafe` YAML + 纯文本 HTML `.xls`** | 标准 `JSON.parse` 丢失 > $2^{53}-1$ 整数精度与小数尾随零；常规 YAML 解析器篡改前导零邮编与 `yes`/`no` 布尔词 | 需自行维护深度与节点展开配额计数器，由 23 份难点语料与变异测试套件持续守护 |
+| **ADR-07** | 计算列求值引擎 | **自研白名单 AST 解析并编译为参数化 DuckDB 向量化 SQL** | 动态 JS `eval` 有严重 RCE 风险且百万行逐行跨语言调用极慢；允许用户手写裸 SQL 存在注入与破坏保真通道风险 | 用户只能使用白名单内的 `27` 个标准函数，换取百万行 `< 2 s` 向量化执行与 100% 安全可控 |
+| **ADR-08** | 数据库并发与任务中断模型 | **单实例 DuckDB：1 个 `Mutex` 专用写连接 + 按请求 `try_clone()` 独立读连接** | 全局单连接互斥锁会导致后台体检或透视期间表格滚屏完全卡死；多进程打开同一库文件会产生文件锁竞争 | 并发写请求需串行排队，但单用户桌面交互下写操作低频且快速，读操作实现 100% 无阻塞并行与单任务精准取消 |
+| **ADR-09** | 百万行 `.xlsx` 导出方案 | **Rust `rust_xlsxwriter 0.105` 开启 `constant_memory` 流式写出** | 在内存构建完整工作簿 DOM 树导出 50 万行 `.xlsx` 会消耗超过 2 GB 内存导致崩溃 | `constant_memory` 模式要求按行顺序自上而下依次写入单元格，完全契合数据库游标顺序扫描导出模型 |
+| **ADR-10** | 图表组件集成方式 | **原生 `echarts 5.6.0` + React `useRef` 受控生命周期** | 第三方 `echarts-for-react` 长期未跟进 React 19 并发渲染规范，易触发多余销毁重建与 Resize 泄漏 | 需在组件内编写约 40 行标准 `useEffect` + `ResizeObserver` 封装，换取完全可控的内存释放与离屏 SVG 导出 |
 
 ---
 
-## 9. 质量保障、测试金字塔与 CI/CD 发布架构
+## 9. 质量保障体系、五层测试金字塔与 CI/CD 发布架构
 
-### 9.1 五类自动化验证体系
+### 9.1 五层自动化测试金字塔
 
-1. **底层单元测试（Vitest + Rust `cargo test --lib`）**：
-   - 前端单测覆盖 `RawWorkbook` 契约、显示格式、公式提取、图表构建、报表画布与 UI 人体工学；
-   - Rust 单测覆盖 15 格式读取与安全拦截、编码探测、DuckDB 三通道写入与覆写三态状态机、AST 27 函数与注入拒绝、11 类体检、多值透视下钻、4 类 JOIN/对比、6 格式流式导出与嵌入式 Typst PDF 输出校验。
-2. **真实桌面 Excel COM 真值基准与变异测试**：
-   - 通过 PowerShell 7（`pwsh.exe`）驱动本机桌面 Excel（手动计算模式导出 `Value2`、`Range.Text`、公式列表、去重/筛选/透视/`ShowDetail` 参考真值集），逐格比对零偏差；
-   - 运行 `scripts/check-raw-value-guard.py` 变异测试，证明任意四舍五入、剥离前导零、替换显示值或日期偏移篡改 100% 被测试捕获。
-3. **百万行性能压测与安全攻击面套件**：
-   - 自动化基准生成 10 万行与 100 万行 × 15 列脱敏业务表，逐项验证 `SRS.md NFR-01` 全部延迟、帧率与内存预算；
-   - 安全专项测试注入 5,000 层 JSON、YAML 别名炸弹、XML XXE/DTD 炸弹、SQL 注入列名、路径穿越文件名、HTML/Typst 恶意 Markdown 与加密工作簿，验证 100% 精准拦截。
-4. **真实桌面端 WebView2 CDP 端到端测试（`tools/verify-*-e2e.cjs`）**：
-   - 直接驱动编译后的 Release 可执行文件执行全链路用户交互测试（导入、23 份难点语料、格式与公式、百万行搜索复制、体检与受控编辑、步骤与表达式、多值透视下钻、对比/JOIN、人体工学与矢量 PDF）。
-5. **P0 视觉回归与密钥安全门禁**：
-   - `tablesmith-verify` 5 大 P0 场景像素级截图核查 + `gitleaks git --staged --redact=100` 零泄露扫描 + 测试结束零残留进程核查。
+1. **第一层：高覆盖率单元与契约测试（`npm test` + `cargo test --lib`）**
+   - Rust 单元全覆盖：15 种格式解析、5 级编码探测、ECMA-376 数字格式渲染、`BoundedZipReader` 炸弹拦截、YAML/XML/JSON 恶意载荷阻断、财务数值与公历日期解析器、15 位裸数字判据、三通道覆写 `COALESCE` 查询、受控编辑三态状态机、AST 27 函数全部正常/空值/错误传播用例、11 类体检与小标题行豁免、多值透视 `GROUPING SETS` 与确定性下钻、Recipe 静态列名推演、基准/对比与 4 类 JOIN、6 格式流式写出器、`SandboxedReportWorld` 无读盘验证及 `security.rs` 符号链接逃逸拦截；
+   - 前端单元测试覆盖：`chartOptionBuilder`（6 图型、双轴、8 色板、3px 光晕、缺失值 `null`）、`markdownSanitizer` XSS 剥离、快捷键焦点仲裁逻辑与跨端 TypeScript 类型契约校验。
+2. **第二层：桌面 Excel COM 真值对拍与保真红线变异测试**
+   - 在本机 Windows 验证环境通过 `pwsh 7.6+` 脚本调用真实桌面 Microsoft Excel `2021 / Microsoft 365`（禁用自动重算）导出复杂财务工作簿与 `sample-data/import-corpus/` 下 23 份难点语料的 `Value2`、`Range.Text`、公式列表、去重结果、透视表结果及 `ShowDetail` 明细表为受控 JSON 真值快照入库（使未预装 Office 的 GitHub Actions 云端托管 Runner 亦可每次提交全量执行逐格零偏差断言，浮点聚合误差 `< 10^-9`）；
+   - 运行变异测试守卫 `scripts/check-raw-value-guard.py`：在受控测试分支分别注入「四舍五入末位浮点」「剥离前导零」「用 display 覆盖 raw」「1900 闰年日期偏移 1 天」四类典型缺陷，验证测试套件 100% 标红捕获。
+3. **第三层：百万行 SLA 性能基准与 12 类安全红队套件**
+   - 自动化压测运行器合成 `100,000` 行与 `1,000,000` 行 × `15` 列标准数据集，逐条计时断言 `PERF-01 ~ PERF-15`（含后台运行 `PERF-11` 双表对比并发下的 `PERF-05` 滚屏帧率）全部满足 P95 上限且前端 JS Heap `< 250 MB`；
+   - 安全红队测试集自动投喂：10 MB 压缩至 2 GB 的 `.xlsx` ZIP 炸弹（返回 `MALICIOUS_CONTENT`）、1,500 列动态键 JSON（返回 `INVALID_INPUT`）、600 层嵌套 JSON（返回 `MALICIOUS_CONTENT`）、YAML 十亿笑声锚点、XML `SYSTEM "file:///..."` XXE 与内部实体炸弹、加密 `.xlsx`/`.xls`（返回 `ENCRYPTED_FILE`）、列名 `a"; DROP TABLE datasets;--`、`__proto__` 列名、导出目录内指向系统目录的目录级与悬空文件级符号链接（返回 `PERMISSION_DENIED`）、含 `<script>` 与 `#read("/etc/passwd")` 的报告结论块，断言 100% 在 `≤ 5 s` 内安全阻断且工作区零污染。
+4. **第四层：真实桌面二进制 WebView2 CDP 端到端测试（`tools/verify-*-e2e.cjs`）**
+   - 先编译真实桌面产物 `npx tauri build --no-bundle`，再由测试运行器（`tools/lib/desktop-app.cjs`）分配隔离的临时 `$APPDATA` 与 WebView2 用户数据目录启动 `tablesmith.exe`，完整跑通导入、搜索、框选复制、体检转清洗、受控编辑撤销还原、AST 公式、多值透视双击下钻、跨表对比关联、多表导出与矢量 PDF 落盘（并用 `pdfplumber 0.11.5` / `pypdf 5.3.0` 自动解析生成的 PDF 校验页数、可提取中文文本与跨页重复表头），结束后强制回收进程并核查系统零残留进程。
+5. **第五层：工业级 5 大 P0 场景像素级视觉回归门禁（`tablesmith-verify`，对应 `tools/verify-ui.cjs`）**
+   - 自动驱动真实桌面应用在固定 `1440 × 900` 视口下截取并逐项校验 DOM 计算样式对比度（无白块、文字对比度 `≥ 4.5:1`、窄容器零折行）及 5 张基准截图：
+     1. `01_datasource_grid_dark.png`：深色模式数据源虚拟表格、清晰格网线、公式/编辑角标与底部状态栏；
+     2. `02_chart_view_dark.png`：深色模式双轴组合图、8 套色板对比度与 3px 高反差光晕数值标签；
+     3. `03_pivot_view_dark.png`：深色模式四象限多值透视面板、步骤链横条与加粗总计行；
+     4. `04_report_view_dark.png`：深色模式报告编排台 + 右侧高还原度 A4 纸面多模块分页预览；
+     5. `05_chart_view_light.png`：浅色模式灰底白面微边框层次与侧边栏 `[ ☀️ | 🌙 | 💻 ]` 紧凑分段器零折行验证。
 
-### 9.2 CI/CD 持续集成与跨平台发布策略
+### 9.2 CI/CD 自动化流水线与跨平台发布规约
 
-- **持续集成（`.github/workflows/ci.yml`）**：每次推送或 PR 至 `main` 自动执行：
-  - 前端：`npx tsc --noEmit -p .`、`npm test`、`npm run build`；
-  - 后端：`cargo test --lib`、`cargo clippy -- -D warnings`；
-  - 安全：`gitleaks` 密钥泄露检测与编码/换行符规范检查（UTF-8 无 BOM + LF）。
-- **多平台发布流水线（`.github/workflows/release.yml`）**：
-  - 推送语义化版本标签 `v*`（如 `v1.0.0`）或手动 `workflow_dispatch`（显式传入目标版本号参数）触发矩阵构建：
-    - `windows-latest`：构建 NSIS `.exe`、MSI 安装包与绿色免安装便携压缩包；
-    - `macos-latest`：构建 `universal-apple-darwin` 通用架构 `.dmg`（同时支持 Apple Silicon 与 Intel Mac），并在 Release Notes 中自动附带全部产物 SHA-256 校验码与 macOS 首次打开指引。
-- **版本一致性与前滚发布纪律**：
-  - 发版前强制校验 `tablesmith/package.json`、`tablesmith/src-tauri/tauri.conf.json` 与 `tablesmith/src-tauri/Cargo.toml` 三处版本号严格一致；
-  - 线上安装包若发现阻断缺陷，实行前滚修复快速发布新补丁版本（如 `v1.0.1`），同时保留上一稳定版本 Release 供用户临时下载回退；本地工作区 DuckDB Schema 演进仅执行向前幂等迁移，迁移前自动备份 `workspace.duckdb.bak`。
-
----
-
-## 10. 读者检验记录
-
-- **检验范围与隔离方式**：由不接触源码、测试、Git 历史与前置讨论的独立隔离评审代理（产品/性能/安全视角、全栈/数据库架构视角、终验复测视角）仅基于 [`SRS.md`](SRS.md) 与 [`SDD.md`](SDD.md) 执行多轮冷读核查。
-- **已闭环的关键审校项**：
-  - 为 `temp_views` 与 `sheet_steps` 补全 `headers`、`column_profiles`、`has_display`、`has_formulas` 及 `row_count` 列元信息；下钻/对比/关联均直接返回 `SheetMeta`，`dataset_remove` 同步清理关联 `temp_views`；
-  - 完成 7 域精确 **41 个强类型 IPC 命令**逐项核对（含 `workspace_set_active`、`query_column_distinct_values`、`read_recipe_file`、`query_kpi_metrics`、`pick_export_dir`、`save_result_as_sheet`、`useWorkingSteps` 与 `workspaceBytes` 回传），并将受信任导出目录白名单持久化至 DuckDB `workspace_meta` 彻底消除 `localStorage` 信任缺口；
-  - 补齐排序/筛选态下 `search_sheet`（返回 `{ rowIndex, rowId, colIdx }`）与 `copy_sheet_range` 的 `sortModel`/`filterModel` 对齐、`commit_steps_to_sheet` 单事务清空 `e_<sheet_id>` 与清理 `m_<sheet_id>`、`W`/`RW`/`R` 全链路取消及 `cancelled_before_register`（60s TTL）防竞态；
-  - 补全 `ts_parse_num` 文本列财务数值解析宏、`DrillRowTarget`/`DrillColTarget` 区分总计与空串、`TypstWorld` 虚拟路径 `/charts/<block_id>.svg` 沙箱错误映射及 `§5.1` 全部 13 项 SLA 端到端预算拆解。
-- **终验结论**：**PASS**（全部核查项通过，无 P0/P1 阻断问题，可直接指导 V1.0 工程研发与验收）。
-- **需在运行期实证的事项**：100 万行实测吞吐与内存工作集、嵌入式 Typst CJK 字体子集跨页渲染回归、macOS 通用架构 `.dmg` 真机验证。
+1. **持续集成门禁（`.github/workflows/ci.yml`）**：每次 Push 或 Pull Request 自动并行执行：
+   - **版本与格式一致性门禁**：校验 `tablesmith/package.json`、`tablesmith/src-tauri/Cargo.toml` 与 `tablesmith/src-tauri/tauri.conf.json` 三处版本号完全一致（如 `1.0.0`），校验全仓源码符合 UTF-8 无 BOM 与 LF 换行规范；
+   - **安全与许可证门禁**：运行 `gitleaks dir . --redact=100` 密钥零泄露检查，运行 `cargo deny check licenses bans` 与前端禁用包检查脚本校验开源合规；
+   - **前端与 Rust 质量门禁**：执行 `npm ci`、`npx tsc --noEmit`、`npm test`、`npm run build`，以及 `cargo clippy --all-targets -- -D warnings` 与 `cargo test --lib`。
+2. **多平台矩阵打包发布流水线（`.github/workflows/release.yml`）**：
+   - 推送语义化标签 `v*`（如 `v1.0.0`）或手动触发 `workflow_dispatch` 时启动双平台矩阵构建：
+     - `windows-latest`（Node `22.14.0` + Rust `1.92.0+` + MSVC）：产出 `Tablesmith_1.0.0_x64-setup.exe`（NSIS）、`Tablesmith_1.0.0_x64_zh-CN.msi` 与绿色免安装便携包 `Tablesmith_1.0.0_x64-portable.zip`；
+     - `macos-latest`（Node `22.14.0` + Rust `1.92.0+` `aarch64-apple-darwin` & `x86_64-apple-darwin`）：构建 Ad-hoc 签名通用架构镜像 `Tablesmith_1.0.0_universal.dmg`；
+   - 自动计算全部安装包产物的 `SHA256SUMS.txt` 连同开源字体 `SIL OFL-1.1` 声明及 macOS 首次启动 Gatekeeper 放行指引一并发布至 GitHub Release。
+3. **问题修复与语义化补丁前滚策略**：发现线上缺陷一律在主干补齐复现单测后前滚发布语义化补丁版本（如 `v1.0.1`），绝不覆写已发布标签产物。

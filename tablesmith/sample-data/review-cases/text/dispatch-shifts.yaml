@@ -1,0 +1,17 @@
+- shift_id: "00041"
+  hub: "南仓"
+  priority: "ON"
+  handover: |-
+    核对温控单
+    Check seal
+  packages: 8
+- shift_id: "00042"
+  hub: "北仓"
+  priority: "OFF"
+  handover: ""
+  packages: 0
+- shift_id: "00043"
+  hub: "北仓"
+  priority: "ON"
+  handover: "转交 B 区"
+  packages: 3

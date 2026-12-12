@@ -1,0 +1,88 @@
+{
+  "workbook": "dispatch-boundary-50010.xlsx",
+  "synthetic": true,
+  "sha256": "3c767e269552f83c44182794cb401675d7f2bd700d9e5325d130d5b143601fdd",
+  "sheets": {
+    "发运明细": {
+      "header_row": 1,
+      "data_rows": 50010,
+      "columns": [
+        "发运单号",
+        "库区",
+        "货品编号",
+        "整箱数",
+        "散件数",
+        "实发件数",
+        "抽检换算件数"
+      ],
+      "populated_detail_cells": 300067,
+      "sampled_formulas": {
+        "G2": {
+          "dispatch_id": "SHIP-000001",
+          "formula": "=D2*'装箱参数'!$B$2+E2",
+          "cached_value": 13
+        },
+        "G25001": {
+          "dispatch_id": "SHIP-025000",
+          "formula": "=D25001*'装箱参数'!$B$2+E25001",
+          "cached_value": 128
+        },
+        "G49999": {
+          "dispatch_id": "SHIP-049998",
+          "formula": "=D49999*'装箱参数'!$B$2+E49999",
+          "cached_value": 15
+        },
+        "G50000": {
+          "dispatch_id": "SHIP-049999",
+          "formula": "=D50000*'装箱参数'!$B$2+E50000",
+          "cached_value": 28
+        },
+        "G50001": {
+          "dispatch_id": "SHIP-050000",
+          "formula": "=D50001*'装箱参数'!$B$2+E50001",
+          "cached_value": 41
+        },
+        "G50002": {
+          "dispatch_id": "SHIP-050001",
+          "formula": "=D50002*'装箱参数'!$B$2+E50002",
+          "cached_value": 54
+        },
+        "G50011": {
+          "dispatch_id": "SHIP-050010",
+          "formula": "=D50011*'装箱参数'!$B$2+E50011",
+          "cached_value": 160
+        }
+      }
+    },
+    "装箱参数": {
+      "data_rows": 1,
+      "B2": 12
+    },
+    "发运汇总": {
+      "data_rows": 4,
+      "totals": {
+        "B2": {
+          "label": "整箱数",
+          "formula": "=SUM('发运明细'!D2:D50011)",
+          "cached_value": 400067
+        },
+        "B3": {
+          "label": "散件数",
+          "formula": "=SUM('发运明细'!E2:E50011)",
+          "cached_value": 250040
+        },
+        "B4": {
+          "label": "实发件数",
+          "formula": "=SUM('发运明细'!F2:F50011)",
+          "cached_value": 5050844
+        },
+        "B5": {
+          "label": "抽检换算件数",
+          "formula": "=SUM('发运明细'!G2:G50011)",
+          "cached_value": 439
+        }
+      }
+    }
+  },
+  "verification": "按连续发运单号、串码规则、整箱数及散件数逐行独立计算；逐个比对工作簿存储的公式、缓存、汇总及全部空白抽检格。"
+}
