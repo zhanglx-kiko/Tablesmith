@@ -16,11 +16,13 @@ mod perf_sla_tests;
 
 use std::path::PathBuf;
 
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 
 use crate::commands::AppState;
 use crate::engine::pool::DbPool;
+use crate::security::strip_win_verbatim_prefix;
+use crate::types::{TRUSTED_FILES_DROPPED_EVENT, TrustedFilesDroppedPayload};
 
 fn resolve_app_data_dir(app: &tauri::App) -> PathBuf {
     if let Some(override_dir) = std::env::var_os("TABLESMITH_APP_DATA_DIR")
@@ -94,11 +96,35 @@ pub fn run() {
             app.manage(app_state);
 
             if let Some(window) = app.get_webview_window("main") {
+                let window_for_drop = window.clone();
                 window.on_window_event(move |event| match event {
                     tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) => {
+                        let mut registered = Vec::with_capacity(paths.len());
+                        let mut errors = Vec::new();
                         for p in paths {
-                            let _ = auth_for_drop.register_trusted_file(p);
+                            match auth_for_drop.register_trusted_file(p) {
+                                Ok(canon) => {
+                                    registered
+                                        .push(strip_win_verbatim_prefix(&canon.to_string_lossy()));
+                                }
+                                Err(err) => {
+                                    let label = p
+                                        .file_name()
+                                        .map(|n| n.to_string_lossy().into_owned())
+                                        .unwrap_or_else(|| "拖入路径".to_string());
+                                    errors.push(format!("{label}：{}", err.message));
+                                }
+                            }
                         }
+                        // Notify frontend strictly AFTER all dropped files are registered in
+                        // `AuthorizedReadRegistry`, eliminating the race with `tauri://drag-drop`.
+                        let _ = window_for_drop.emit(
+                            TRUSTED_FILES_DROPPED_EVENT,
+                            TrustedFilesDroppedPayload {
+                                paths: registered,
+                                errors,
+                            },
+                        );
                     }
                     tauri::WindowEvent::Destroyed => {
                         pool_for_exit.cleanup_tmp_dir();

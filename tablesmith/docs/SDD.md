@@ -964,6 +964,13 @@ export interface PickFilesResult {
   paths: string[];
 }
 
+export const TRUSTED_FILES_DROPPED_EVENT = 'tablesmith://files-dropped';
+
+export interface TrustedFilesDroppedPayload {
+  paths: string[];
+  errors: string[];
+}
+
 export type ReportFontFamily = 'sans' | 'serif';
 
 export interface ReportDocumentSpec {
@@ -1081,7 +1088,7 @@ sequenceDiagram
     alt 文件导入 (原生对话框或原生窗口拖放)
         U->>RS: pick_open_files("import") 或原生 Window DragDropEvent::Drop
         RS->>RS: canonicalize + 拒符号链接 -> 写入进程级 AuthorizedReadRegistry
-        RS-->>FE: 返回已授权规范化路径列表
+        RS-->>FE: 返回路径列表或登记完成后 emit("tablesmith://files-dropped")
     end
     FE->>FE: 分配 taskId + 创建 Channel<TaskProgressPayload>
     FE->>RS: invoke("import_file_to_workspace", { path, taskId, onProgress })
@@ -1420,7 +1427,7 @@ flowchart LR
    - **唯一合法登记途径（共 3 条，全部在 Rust 内完成，前端无法伪造）**：
      1. `pick_open_files({ purpose: 'import' })`：Rust 调用原生多选文件框，用户确认后逐个拒绝符号链接、执行 `canonicalize` 写入登记表并返回路径；
      2. `pick_open_files({ purpose: 'recipe' })`：Rust 调用原生单选文件框选择 `.tablesmith-steps.json`，登记后返回路径；
-     3. 主窗口原生 `WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. })`：Rust 在窗口事件回调中直接拦截操作系统拖放路径完成登记；
+     3. 主窗口原生 `WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. })`：Rust 在窗口事件回调中同步完成 `canonicalize` 与 `AuthorizedReadRegistry` 登记后，再向前端发出 `tablesmith://files-dropped` 事件触发导入（前端 `onDragDropEvent` 仅处理拖放遮罩显隐，彻底根除 Tauri 内置 `tauri://drag-drop` 先于 `.setup()` 回调到达前端的登记时序竞态）；
    - **全覆盖读取拦截**：所有按路径读取用户磁盘文件的 IPC 命令（`import_file_to_workspace`、`read_file_bytes`、`read_recipe_file`）在打开文件前统一调用 `AuthorizedReadRegistry::verify_read_allowed(path)`——拒绝相对路径、`..` 与 UNC 路径，通过 `symlink_metadata` 拒绝一切符号链接，校验传入路径各段大小写与 `canonicalize` 真实路径逐段完全一致（防止大小写变体绕过），并核验路径存在于登记表内；未登记路径一律立即返回 `PERMISSION_DENIED`。「最近打开」历史仅存脱敏元信息，重新读取历史文件必须重新经过上述原生对话框或拖放登记。
 
 4. **`TABLESMITH_APP_DATA_DIR` 与双环境变量 E2E 测试授权边界**：

@@ -1,5 +1,6 @@
 import React, { Suspense, lazy, useEffect, useMemo, useState } from 'react';
 import { Route, Routes, useLocation } from 'react-router-dom';
+import { listen } from '@tauri-apps/api/event';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { Loader2, Upload } from 'lucide-react';
 import GlobalToast from './components/common/GlobalToast';
@@ -10,6 +11,7 @@ import { useFileImport } from './hooks/useFileImport';
 import { useGlobalShortcuts } from './hooks/useGlobalShortcuts';
 import { useWorkspaceInit } from './hooks/useWorkspaceInit';
 import { selectEffectiveDark, useDataStore } from './store/useDataStore';
+import { TRUSTED_FILES_DROPPED_EVENT, type TrustedFilesDroppedPayload } from './types/ipc';
 import DataSourceView from './views/DataSourceView';
 
 const ConvertView = lazy(() => import('./views/ConvertView'));
@@ -29,14 +31,17 @@ const App: React.FC = () => {
 
   const location = useLocation();
   const isDark = useDataStore(selectEffectiveDark);
+  const pushToast = useDataStore((s) => s.pushToast);
   const { importFilePaths, pickAndImportFiles } = useFileImport();
 
   const [dragging, setDragging] = useState(false);
   const [recentOpen, setRecentOpen] = useState(false);
 
-  // Listen to native Tauri v2 drag-drop events across the entire window
+  // Use native WebView drag events ONLY for drop-zone visual feedback; actual file import
+  // runs strictly upon `tablesmith://files-dropped` emitted by Rust AFTER `AuthorizedReadRegistry` registration.
   useEffect(() => {
-    let unlisten: (() => void) | null = null;
+    let unlistenHover: (() => void) | null = null;
+    let unlistenDropped: (() => void) | null = null;
     let active = true;
 
     void getCurrentWebview()
@@ -45,28 +50,46 @@ const App: React.FC = () => {
         const payload = event.payload;
         if (payload.type === 'enter' || payload.type === 'over') {
           setDragging(true);
-        } else if (payload.type === 'leave') {
+        } else if (payload.type === 'leave' || payload.type === 'drop') {
           setDragging(false);
-        } else if (payload.type === 'drop') {
-          setDragging(false);
-          if (payload.paths && payload.paths.length > 0) {
-            void importFilePaths(payload.paths);
-          }
         }
       })
       .then((fn) => {
-        if (active) unlisten = fn;
+        if (active) unlistenHover = fn;
         else fn();
       })
       .catch(() => {
-        // desktop webview drag-drop subscription
+        // desktop webview drag-drop hover subscription
+      });
+
+    void listen<TrustedFilesDroppedPayload>(TRUSTED_FILES_DROPPED_EVENT, (event) => {
+      if (!active) return;
+      setDragging(false);
+      for (const errMsg of event.payload.errors) {
+        pushToast({
+          type: 'error',
+          message: `拖放文件未通过安全核验：${errMsg}`,
+          persistent: true,
+        });
+      }
+      if (event.payload.paths.length > 0) {
+        void importFilePaths(event.payload.paths);
+      }
+    })
+      .then((fn) => {
+        if (active) unlistenDropped = fn;
+        else fn();
+      })
+      .catch(() => {
+        // desktop event listener subscription
       });
 
     return () => {
       active = false;
-      if (unlisten) unlisten();
+      if (unlistenHover) unlistenHover();
+      if (unlistenDropped) unlistenDropped();
     };
-  }, [importFilePaths]);
+  }, [importFilePaths, pushToast]);
 
   const globalShortcutHandlers = useMemo(
     () => ({

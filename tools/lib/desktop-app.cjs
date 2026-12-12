@@ -231,7 +231,7 @@ async function importPaths(page, paths) {
     if (shown) break;
     await new Promise((r) => setTimeout(r, 200));
   }
-  await emitTauriEvent(page, 'tauri://drag-drop', { paths: stagedPaths, position: { x: 400, y: 300 } });
+  await emitTauriEvent(page, 'tablesmith://files-dropped', { paths: stagedPaths, errors: [] });
 }
 
 /** Close every open data source and dismiss toasts (inside the throwaway QA profile). */

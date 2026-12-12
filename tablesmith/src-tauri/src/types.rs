@@ -994,6 +994,15 @@ pub struct PickFilesResult {
     pub paths: Vec<String>,
 }
 
+pub const TRUSTED_FILES_DROPPED_EVENT: &str = "tablesmith://files-dropped";
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrustedFilesDroppedPayload {
+    pub paths: Vec<String>,
+    pub errors: Vec<String>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PickDirResult {

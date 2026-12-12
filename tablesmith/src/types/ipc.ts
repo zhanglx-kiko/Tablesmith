@@ -136,6 +136,13 @@ export interface PickFilesResult {
   paths: string[];
 }
 
+export const TRUSTED_FILES_DROPPED_EVENT = 'tablesmith://files-dropped';
+
+export interface TrustedFilesDroppedPayload {
+  paths: string[];
+  errors: string[];
+}
+
 export interface PickDirResult {
   dirPath: string | null;
 }
