@@ -657,7 +657,7 @@
 | :--- | :--- | :--- |
 | **操作系统版本** | Windows 10（1809+）/ Windows 11 `x86_64` | macOS 13.3 Ventura 及以上（仅 Apple Silicon `aarch64-apple-darwin`） |
 | **分发产物形态** | NSIS `.exe` 安装程序、`.msi` 企业安装包、免安装便携 `-portable.zip` | Apple Silicon 单架构标准 `.dmg` 拖拽安装镜像 |
-| **安装包体积预算** | NSIS 安装包 `≤ 57 MB`、`.msi` 安装包 `≤ 74 MB`、便携 `.zip` `≤ 74 MB`（均含 9 个完整版静态开源字体资源，按实测值 `× 1.15` 向上取整至 MB 锁定） | Apple Silicon `.dmg` 镜像体积 `≤ 62 MB`（含 9 个完整版静态开源字体资源，按实测值 `× 1.15` 向上取整至 MB 锁定） |
+| **安装包体积预算** | NSIS 安装包 `≤ 57 MB`（实测 `49.09 MiB`）、`.msi` 安装包 `≤ 74 MB`（实测 `63.48 MiB`）、便携 `.zip` `≤ 74 MB`（实测 `64.13 MiB`；均含 9 个完整版静态开源字体资源，按 `ceil(实测 MiB × 1.15)` 锁定） | Apple Silicon `.dmg` 镜像体积 `≤ 75 MB`（实测 `65.21 MiB`，含 9 个完整版静态开源字体资源，按 `ceil(实测 MiB × 1.15)` 锁定） |
 | **签名、校验与首次运行体验** | Release 编译声明 Windows GUI 子系统（全程无黑框闪现）；不做商业 Authenticode 代码签名，随 Release 附 `SHA256SUMS.txt` 供执行 `Get-FileHash -Algorithm SHA256 <文件>` 校验；首次运行遇 Windows Defender SmartScreen 提示时点击 **「更多信息」→「仍要运行」** 放行 | 仅针对 Apple Silicon 采用零年费 Ad-hoc 签名构建，随附 `SHA256SUMS.txt`（`shasum -a 256 -c SHA256SUMS.txt --ignore-missing`）及首次 Gatekeeper 放行指引：按住 `Control`/右键点击「打开」→「打开」，或执行 `xattr -cr /Applications/Tablesmith.app` |
 
 ---
