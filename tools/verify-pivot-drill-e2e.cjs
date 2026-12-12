@@ -62,10 +62,10 @@ async function findCell(page, scope, rowLabel, colHeader) {
       if (!grid) return null;
       const header = [...grid.querySelectorAll('.ag-header-cell')].find((h) => h.textContent.trim() === ch);
       const colId = header?.getAttribute('col-id');
-      const label = [...grid.querySelectorAll('.ag-center-cols-container .ag-cell[col-id="c0"]')].find((c) => c.textContent.trim() === rl);
+      const label = [...grid.querySelectorAll('.ag-grid-scrolling-container .ag-cell[col-id="c0"]')].find((c) => c.textContent.trim() === rl);
       const rowIndex = label?.closest('.ag-row')?.getAttribute('row-index');
       if (!colId || rowIndex == null) return null;
-      const cell = grid.querySelector(`.ag-center-cols-container .ag-row[row-index="${rowIndex}"] .ag-cell[col-id="${colId}"]`);
+      const cell = grid.querySelector(`.ag-grid-scrolling-container .ag-row[row-index="${rowIndex}"] .ag-cell[col-id="${colId}"]`);
       cell?.scrollIntoView({ block: 'center', inline: 'center' });
       return cell ? { text: cell.textContent.trim(), rowIndex, colId } : null;
     },
@@ -77,7 +77,7 @@ async function findCell(page, scope, rowLabel, colHeader) {
 
 async function doubleClick(page, rowIndex, colId) {
   const h = await page.evaluateHandle(
-    (r, c) => [...document.querySelectorAll('.ag-root-wrapper')][0].querySelector(`.ag-center-cols-container .ag-row[row-index="${r}"] .ag-cell[col-id="${c}"]`),
+    (r, c) => [...document.querySelectorAll('.ag-root-wrapper')][0].querySelector(`.ag-grid-scrolling-container .ag-row[row-index="${r}"] .ag-cell[col-id="${c}"]`),
     rowIndex,
     colId,
   );
@@ -96,14 +96,14 @@ async function doubleClick(page, rowIndex, colId) {
 async function detailRows(page, full) {
   return page.evaluate(async (readAll) => {
     const dlg = document.querySelector('[data-testid="pivot-detail"]');
-    const vp = dlg.querySelector('.ag-body-viewport');
+    const vp = dlg.querySelector('.ag-grid-viewport');
     const headers = [...dlg.querySelectorAll('.ag-header-cell')].map((x) => [x.textContent.trim(), x.getAttribute('col-id')]);
     const valCol = headers.find(([t]) => t === 'net_revenue_usd')?.[1];
     const seen = new Map();
     for (let top = 0; readAll && top <= vp.scrollHeight + vp.clientHeight; top += Math.max(50, vp.clientHeight / 2)) {
       vp.scrollTop = top;
       await new Promise((r) => setTimeout(r, 60));
-      for (const row of dlg.querySelectorAll('.ag-center-cols-container .ag-row')) {
+      for (const row of dlg.querySelectorAll('.ag-grid-scrolling-container .ag-row')) {
         const id = row.querySelector('.ag-cell[col-id="c0"]')?.textContent.trim();
         if (id) seen.set(row.getAttribute('row-index'), { id, v: row.querySelector(`.ag-cell[col-id="${valCol}"]`)?.textContent.trim() });
       }
@@ -125,12 +125,12 @@ async function detailRows(page, full) {
     await importPaths(page, [CSV]);
     await page.waitForFunction(
       () => {
-        const cell = document.querySelector('.ag-center-cols-container .ag-row[row-index="0"] .ag-cell[col-id="c0"]');
+        const cell = document.querySelector('.ag-grid-scrolling-container .ag-row[row-index="0"] .ag-cell[col-id="c0"]');
         return Boolean(cell && cell.textContent && cell.textContent.trim().length > 0);
       },
       { timeout: 30000 },
     );
-    const sourceBefore = await page.evaluate(() => [...(document.querySelector('.ag-center-cols-container .ag-row[row-index="0"]')?.querySelectorAll('.ag-cell') ?? [])].slice(0, 6).map((c) => c.textContent.trim()).join('|'));
+    const sourceBefore = await page.evaluate(() => [...(document.querySelector('.ag-grid-scrolling-container .ag-row[row-index="0"]')?.querySelectorAll('.ag-cell[col-id^="c"]') ?? [])].slice(0, 6).map((c) => c.textContent.trim()).join('|'));
     await page.click('a[href="/process"]');
     await sleep(800);
     await clickText(page, '透视表');
@@ -154,8 +154,8 @@ async function detailRows(page, full) {
       }
       const want = oracle(region, channel);
       // Reading every row of a large detail through the virtualised grid is slow; the
-      // body cell is read in full, totals by count (pivot.test.ts checks their rows
-      // against Excel's Show Details).
+      // body cell is read in full, totals by count (Rust pivot_matches_excel_com_oracle
+      // checks their rows against Excel's Show Details).
       const full = what === 'body cell';
       const got = await detailRows(page, full);
       if (full) {
@@ -208,7 +208,7 @@ async function detailRows(page, full) {
     await sleep(800);
     await page.evaluate(() => [...document.querySelectorAll('[data-testid="sheet-tabs"] button')].find((b) => b.textContent.trim() === 'Sheet1')?.click());
     await sleep(800);
-    const sourceAfter = await page.evaluate(() => [...(document.querySelector('.ag-center-cols-container .ag-row[row-index="0"]')?.querySelectorAll('.ag-cell') ?? [])].slice(0, 6).map((c) => c.textContent.trim()).join('|'));
+    const sourceAfter = await page.evaluate(() => [...(document.querySelector('.ag-grid-scrolling-container .ag-row[row-index="0"]')?.querySelectorAll('.ag-cell[col-id^="c"]') ?? [])].slice(0, 6).map((c) => c.textContent.trim()).join('|'));
     await page.screenshot({ path: path.join(OUT, '04_source.png') });
     const footer = await page.evaluate(() => [...document.querySelectorAll('span')].find((x) => x.textContent.trim().startsWith('共') && x.querySelector('strong'))?.textContent.replace(/[\s,]/g, ''));
     check('source table unchanged', Boolean(sourceBefore) && sourceBefore === sourceAfter && (footer === '共8640行·15列' || footer === '共8640行×15列'), `${footer}; first row ${sourceAfter?.slice(0, 30)}`);

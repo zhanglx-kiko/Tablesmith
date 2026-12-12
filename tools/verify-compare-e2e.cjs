@@ -113,11 +113,19 @@ async function clickText(page, text) {
     const counts = await page.$$eval('[data-testid="compare-summary"] strong[data-count]', (ss) => Object.fromEntries(ss.map((s) => [s.dataset.count, Number(s.textContent)])));
     for (const k of ['changed', 'added', 'removed', 'unchanged']) check(`${k} count equals the planted edits`, counts[k] === expected[k], `${counts[k]} vs ${expected[k]}`);
 
+    await page.waitForFunction(
+      () =>
+        document.querySelector('.ag-header-cell-text')?.textContent?.trim() === '差异状态' &&
+        [...document.querySelectorAll('.ag-grid-scrolling-container .ag-row[row-index="0"] .ag-cell[col-id^="c"]')].some(
+          (c) => c.textContent && c.textContent.trim().length > 0,
+        ),
+      { timeout: 10000 },
+    );
     const grid = await page.evaluate(() => {
       const headers = [...document.querySelectorAll('.ag-header-cell-text')].map((h) => h.textContent.trim());
-      const rows = [...document.querySelectorAll('.ag-center-cols-container .ag-row')]
+      const rows = [...document.querySelectorAll('.ag-grid-scrolling-container .ag-row')]
         .sort((a, b) => Number(a.getAttribute('row-index')) - Number(b.getAttribute('row-index')))
-        .map((r) => [...r.querySelectorAll('.ag-cell')].map((c) => c.textContent.trim()));
+        .map((r) => [...r.querySelectorAll('.ag-cell[col-id^="c"]')].map((c) => c.textContent.trim()));
       return { headers, rows };
     });
     check('result table starts with 差异状态 / sale_id / 变更字段清单', grid.headers.slice(0, 3).join('|') === '差异状态|sale_id|变更字段清单', grid.headers.slice(0, 4).join('|'));

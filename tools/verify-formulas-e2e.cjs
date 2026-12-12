@@ -28,7 +28,7 @@ const WANT = new Map(
 /** AG Grid renders only the columns in view; columns 0-5 fit on the left, 6-10 on the right. */
 async function scrollTo(page, side) {
   await page.evaluate((s) => {
-    const vp = document.querySelector('.ag-body-horizontal-scroll-viewport');
+    const vp = document.querySelector('.ag-grid-viewport');
     if (vp) vp.scrollLeft = s === 'right' ? vp.scrollWidth : 0;
   }, side);
   await sleep(400);
@@ -38,9 +38,9 @@ async function scrollTo(page, side) {
 async function gridCells(page) {
   return page.evaluate(() => {
     const out = {};
-    for (const row of document.querySelectorAll('.ag-center-cols-container .ag-row')) {
+    for (const row of document.querySelectorAll('.ag-grid-scrolling-container .ag-row')) {
       const r = row.getAttribute('row-index');
-      for (const cell of row.querySelectorAll('.ag-cell')) {
+      for (const cell of row.querySelectorAll('.ag-cell[col-id^="c"]')) {
         const c = Number(cell.getAttribute('col-id').slice(1));
         out[`${r},${c}`] = { mark: cell.classList.contains('ts-formula-cell'), text: cell.textContent.trim() };
       }
@@ -52,7 +52,7 @@ async function gridCells(page) {
 async function cellBox(page, rowIndex, col) {
   await scrollTo(page, col > 5 ? 'right' : 'left');
   const h = await page.evaluateHandle(
-    (r, c) => document.querySelector(`.ag-center-cols-container .ag-row[row-index="${r}"] .ag-cell[col-id="c${c}"]`),
+    (r, c) => document.querySelector(`.ag-grid-scrolling-container .ag-row[row-index="${r}"] .ag-cell[col-id="c${c}"]`),
     rowIndex,
     col,
   );
@@ -92,7 +92,7 @@ async function clickCell(page, rowIndex, col) {
     for (const ext of ['xlsx', 'xls', 'xlsb']) {
       await resetWorkspace(page);
       await importPaths(page, [path.join(EDGE, `formulas.${ext}`)]);
-      await page.waitForSelector('.ag-center-cols-container .ag-row', { timeout: 20000 });
+      await page.waitForSelector('.ag-grid-scrolling-container .ag-row', { timeout: 20000 });
       await sleep(800);
       // Excel saved every result (including the `=1/0` error), so no import notice.
       const uncachedNotice = await page.evaluate(() => document.body.innerText.includes('没有保存计算结果'));

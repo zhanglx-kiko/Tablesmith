@@ -3,8 +3,8 @@
 // Detail sheet, undo one, save the step file, switch to sales_detail.csv and replay.
 // The replayed row count must equal the recorded one (same data, different text).
 // Opening a step file goes through the native file dialog, which cannot be driven
-// here; parseRecipe / runRecipe on saved files are covered by recipe.test.ts, and this
-// script checks the saved file parses back to the same steps.
+// here; Recipe JSON parsing & static column preflight are covered by Rust ops::recipe tests,
+// and this script checks the saved file parses back to the same steps.
 // Usage: node tools/verify-steps-e2e.cjs   (needs a release build)
 const path = require('path');
 const fs = require('fs');

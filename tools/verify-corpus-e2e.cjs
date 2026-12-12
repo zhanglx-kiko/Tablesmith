@@ -29,7 +29,7 @@ async function openFile(page, name) {
 /** Headers, footer row count and first row of the grid; cells read column by column in view. */
 async function grid(page) {
   return page.evaluate(async () => {
-    const vp = document.querySelector('.ag-body-horizontal-scroll-viewport');
+    const vp = document.querySelector('.ag-grid-viewport');
     const headers = new Map();
     const first = new Map();
     for (let left = 0; ; left += 300) {
@@ -39,7 +39,7 @@ async function grid(page) {
         const id = h.getAttribute('col-id');
         if (id && /^c\d+$/.test(id)) headers.set(id, h.querySelector('.ag-header-cell-text')?.textContent ?? '');
       }
-      for (const c of document.querySelectorAll('.ag-center-cols-container .ag-row[row-index="0"] .ag-cell')) {
+      for (const c of document.querySelectorAll('.ag-grid-scrolling-container .ag-row[row-index="0"] .ag-cell[col-id^="c"]')) {
         first.set(c.getAttribute('col-id'), c.textContent ?? '');
       }
       if (!vp || left >= vp.scrollWidth) break;

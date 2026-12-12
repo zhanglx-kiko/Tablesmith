@@ -7,6 +7,8 @@
 // Usage: node tools/verify-display-e2e.cjs   (needs a release build)
 const path = require('path');
 const fs = require('fs');
+const os = require('os');
+const { execFileSync } = require('child_process');
 const { launchDesktopApp, importPaths, resetWorkspace, setTheme, ROOT } = require('./lib/desktop-app.cjs');
 
 const MODEL = 'D:/tmp/excel/Financial_BP_Rolling_Forecast.xlsx';
@@ -24,7 +26,7 @@ async function openSheet(page, name) {
     const btn = [...(bar?.querySelectorAll('button') ?? [])].find((b) => b.textContent.trim() === n);
     btn?.click();
   }, name);
-  await page.waitForFunction(() => document.querySelectorAll('.ag-center-cols-container .ag-row').length > 0);
+  await page.waitForFunction(() => document.querySelectorAll('.ag-grid-scrolling-container .ag-row').length > 0);
   await sleep(500);
 }
 
@@ -32,11 +34,10 @@ async function openSheet(page, name) {
 async function columnTexts(page, colIndex) {
   return page.evaluate((ci) => {
     const out = {};
-    const left = document.querySelectorAll('.ag-center-cols-container .ag-row');
+    const left = document.querySelectorAll('.ag-grid-scrolling-container .ag-row');
     for (const row of left) {
-      const cells = row.querySelectorAll('.ag-cell');
-      const label = cells[0]?.textContent.trim();
-      if (label) out[label] = cells[ci]?.textContent.trim() ?? '';
+      const label = row.querySelector('.ag-cell[col-id="c0"]')?.textContent.trim();
+      if (label) out[label] = row.querySelector(`.ag-cell[col-id="c${ci}"]`)?.textContent.trim() ?? '';
     }
     return out;
   }, colIndex);
@@ -53,7 +54,26 @@ async function setMode(page, label) {
 (async () => {
   if (!fs.existsSync(MODEL)) throw new Error(`missing ${MODEL}`);
   fs.mkdirSync(OUT, { recursive: true });
-  const ref = JSON.parse(fs.readFileSync(path.join(ROOT, 'tablesmith/src-tauri/target/excel-reference/Financial_BP_Rolling_Forecast.xlsx.json'), 'utf8'));
+  const refPath = path.join(ROOT, 'tablesmith/src-tauri/target/excel-reference/Financial_BP_Rolling_Forecast.xlsx.json');
+  if (!fs.existsSync(refPath)) {
+    fs.mkdirSync(path.dirname(refPath), { recursive: true });
+    const tmpFull = path.join(os.tmpdir(), `ts-excel-ref-${process.pid}.json`);
+    try {
+      execFileSync(
+        'pwsh',
+        ['-NoProfile', '-File', path.join(ROOT, 'tablesmith/scripts/excel-reference.ps1'), MODEL, tmpFull],
+        { stdio: 'inherit' },
+      );
+      execFileSync(
+        process.execPath,
+        [path.join(ROOT, 'tablesmith/scripts/compact-excel-reference.cjs'), tmpFull, refPath],
+        { stdio: 'inherit' },
+      );
+    } finally {
+      fs.rmSync(tmpFull, { force: true });
+    }
+  }
+  const ref = JSON.parse(fs.readFileSync(refPath, 'utf8'));
   // Excel's own text for P&L column B (Jan-24), keyed by the label in column A.
   const pnl = ref.sheets.find((s) => s.name === 'P&L');
   const byRow = new Map();
@@ -89,8 +109,8 @@ async function setMode(page, label) {
 
     // Hover shows the raw value.
     const netRevenue = await page.evaluateHandle(() => {
-      const row = [...document.querySelectorAll('.ag-center-cols-container .ag-row')].find((r) => r.querySelector('.ag-cell')?.textContent.trim() === 'Net revenue');
-      return row?.querySelectorAll('.ag-cell')[1];
+      const row = [...document.querySelectorAll('.ag-grid-scrolling-container .ag-row')].find((r) => r.querySelector('.ag-cell[col-id="c0"]')?.textContent.trim() === 'Net revenue');
+      return row?.querySelector('.ag-cell[col-id="c1"]');
     });
     const box = await netRevenue.asElement()?.boundingBox();
     if (box) {

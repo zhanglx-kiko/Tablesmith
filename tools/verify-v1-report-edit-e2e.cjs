@@ -35,12 +35,12 @@ const check = (name, ok, detail = '') => {
 
     // 1. Import dataset
     await importPaths(page, [CSV]);
-    await page.waitForSelector('.ag-center-cols-container .ag-row', { timeout: 30000 });
+    await page.waitForSelector('.ag-grid-scrolling-container .ag-row', { timeout: 30000 });
     await sleep(600);
 
     // 2. Measure virtual grid scroll FPS & JS heap
     const perfStats = await page.evaluate(async () => {
-      const vp = document.querySelector('.ag-body-viewport');
+      const vp = document.querySelector('.ag-grid-viewport');
       if (!vp) return { fps: 0, heapMb: null };
       let frames = 0;
       const t0 = performance.now();
@@ -74,7 +74,7 @@ const check = (name, ok, detail = '') => {
     await page.click('[data-testid="edit-toggle"]');
     await sleep(300);
     const cellHandle = await page.evaluateHandle(() =>
-      document.querySelector('.ag-center-cols-container .ag-row[row-index="0"] .ag-cell[col-id="c1"]'),
+      document.querySelector('.ag-grid-scrolling-container .ag-row[row-index="0"] .ag-cell[col-id="c1"]'),
     );
     const origText = await page.evaluate((el) => el?.textContent?.trim() ?? '', cellHandle);
     const box = await cellHandle.asElement()?.boundingBox();
@@ -89,7 +89,7 @@ const check = (name, ok, detail = '') => {
       await sleep(600);
     }
     const editedText = await page.evaluate(() =>
-      document.querySelector('.ag-center-cols-container .ag-row[row-index="0"] .ag-cell[col-id="c1"]')?.textContent?.trim() ?? '',
+      document.querySelector('.ag-grid-scrolling-container .ag-row[row-index="0"] .ag-cell[col-id="c1"]')?.textContent?.trim() ?? '',
     );
     const hasAuditBadge = await page.evaluate(() =>
       [...document.querySelectorAll('header button')].some((b) => b.textContent.includes('已修改 1')),
@@ -100,7 +100,7 @@ const check = (name, ok, detail = '') => {
     await page.click('button[aria-label="撤销单元格编辑"]');
     await sleep(500);
     const undoneText = await page.evaluate(() =>
-      document.querySelector('.ag-center-cols-container .ag-row[row-index="0"] .ag-cell[col-id="c1"]')?.textContent?.trim() ?? '',
+      document.querySelector('.ag-grid-scrolling-container .ag-row[row-index="0"] .ag-cell[col-id="c1"]')?.textContent?.trim() ?? '',
     );
     check('undo restores original cell value', undoneText === origText, `${undoneText} vs ${origText}`);
 
@@ -108,7 +108,7 @@ const check = (name, ok, detail = '') => {
     await page.click('button[aria-label="重做单元格编辑"]');
     await sleep(500);
     const redoneText = await page.evaluate(() =>
-      document.querySelector('.ag-center-cols-container .ag-row[row-index="0"] .ag-cell[col-id="c1"]')?.textContent?.trim() ?? '',
+      document.querySelector('.ag-grid-scrolling-container .ag-row[row-index="0"] .ag-cell[col-id="c1"]')?.textContent?.trim() ?? '',
     );
     check('redo reapplies cell edit', redoneText === 'EDITED_V1_CHECK', redoneText);
 
@@ -126,7 +126,7 @@ const check = (name, ok, detail = '') => {
     });
     await sleep(500);
     const restoredText = await page.evaluate(() =>
-      document.querySelector('.ag-center-cols-container .ag-row[row-index="0"] .ag-cell[col-id="c1"]')?.textContent?.trim() ?? '',
+      document.querySelector('.ag-grid-scrolling-container .ag-row[row-index="0"] .ag-cell[col-id="c1"]')?.textContent?.trim() ?? '',
     );
     check('restore reverts cell to original and clears edit count', restoredText === origText, restoredText);
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // P0 visual walkthrough & DOM contrast/layout regression check on the real desktop app
-// (tablesmith/docs/SDD.md §5.3 & SRS.md NFR-03).
-// Usage: tablesmith-verify [outputDir]   (needs a release build: npx tauri build --no-bundle)
+// (tablesmith/docs/SDD.md §5.3 & SRS.md NFR-03): 5 P0 scenarios in both dark and light modes.
+// Usage: npm run verify:ui [outputDir]   (needs a release build: npx tauri build --no-bundle)
 const fs = require('fs');
 const path = require('path');
 const { launchDesktopApp, importPaths, setTheme, ROOT } = require('./lib/desktop-app.cjs');
@@ -43,7 +43,9 @@ async function shot(page, name) {
 async function checkDarkNoWhiteBlocks(page, label, allowPaper = false) {
   const offending = await page.evaluate((paperAllowed) => {
     const bad = [];
-    const nodes = document.querySelectorAll('aside, main, header, footer, section, table, .ag-root-wrapper, .ag-header, .ag-body-viewport, button, select, input');
+    const nodes = document.querySelectorAll(
+      'aside, main, header, footer, section, table, .ag-root-wrapper, .ag-header, .ag-grid-viewport, button, select, input',
+    );
     for (const el of nodes) {
       if (paperAllowed && el.closest('#report-paper')) continue;
       const rect = el.getBoundingClientRect();
@@ -61,7 +63,11 @@ async function checkDarkNoWhiteBlocks(page, label, allowPaper = false) {
     }
     return bad.slice(0, 5);
   }, allowPaper);
-  check(`${label}: dark mode has zero unexpected white blocks`, offending.length === 0, offending.join(' | '));
+  check(
+    `${label}: dark mode has zero unexpected white blocks`,
+    offending.length === 0,
+    offending.join(' | '),
+  );
 }
 
 /** Verify sidebar theme buttons and nav items never wrap into multi-line tall cells. */
@@ -71,12 +77,18 @@ async function checkNoNarrowWrap(page, label) {
     for (const btn of document.querySelectorAll('aside [role="group"] button, aside nav a')) {
       const rect = btn.getBoundingClientRect();
       if (rect.height > 44) {
-        bad.push(`${btn.textContent.trim() || btn.getAttribute('title')} h=${Math.round(rect.height)}px`);
+        bad.push(
+          `${btn.textContent.trim() || btn.getAttribute('title')} h=${Math.round(rect.height)}px`,
+        );
       }
     }
     return bad;
   });
-  check(`${label}: sidebar narrow containers have zero single-char wrap`, issues.length === 0, issues.join(' | '));
+  check(
+    `${label}: sidebar narrow containers have zero single-char wrap`,
+    issues.length === 0,
+    issues.join(' | '),
+  );
 }
 
 (async () => {
@@ -87,21 +99,43 @@ async function checkNoNarrowWrap(page, label) {
 
   try {
     console.log(`[desktop] coldStartMs = ${coldStartMs} ms`);
-    console.log('[1/6] Importing multi_sheet_demo.xlsx ...');
+    console.log('[0/5] Importing multi_sheet_demo.xlsx ...');
     await importPaths(page, [SAMPLE]);
     await page.waitForSelector('.ag-row', { timeout: 20000 });
     await sleep(400);
 
-    console.log('[2/6] Dark mode data source');
+    // P0 Scenario 1: DataSourceView (AG Grid Theming API) — Dark & Light
+    console.log('[1/5] DataSourceView (dark & light)');
     await setTheme(page, 'dark');
-    await sleep(600);
+    await sleep(500);
     await checkDarkNoWhiteBlocks(page, '01_datasource_grid_dark', false);
     await checkNoNarrowWrap(page, '01_datasource_grid_dark');
     await shot(page, '01_datasource_grid_dark.png');
 
-    console.log('[3/6] Chart view with value labels');
+    await setTheme(page, 'light');
+    await sleep(500);
+    await checkNoNarrowWrap(page, '01_datasource_grid_light');
+    await shot(page, '01_datasource_grid_light.png');
+
+    // P0 Scenario 2: ConvertView (Multi-format export panel) — Dark & Light
+    console.log('[2/5] ConvertView (dark & light)');
+    await page.click('a[href="/convert"]');
+    await sleep(600);
+    await setTheme(page, 'dark');
+    await sleep(500);
+    await checkDarkNoWhiteBlocks(page, '02_convert_view_dark', false);
+    await checkNoNarrowWrap(page, '02_convert_view_dark');
+    await shot(page, '02_convert_view_dark.png');
+
+    await setTheme(page, 'light');
+    await sleep(500);
+    await checkNoNarrowWrap(page, '02_convert_view_light');
+    await shot(page, '02_convert_view_light.png');
+
+    // P0 Scenario 3: ChartView (ECharts 6 + 3px halo labels) — Dark & Light
+    console.log('[3/5] ChartView (dark & light)');
     await page.click('a[href="/chart"]');
-    await sleep(1000);
+    await sleep(900);
     await page.evaluate(() => {
       const label = [...document.querySelectorAll('label')].find(
         (l) => l.textContent && l.textContent.includes('数值标签'),
@@ -109,38 +143,62 @@ async function checkNoNarrowWrap(page, label) {
       const input = label && label.querySelector('input[type="checkbox"]');
       if (input && !input.checked) input.click();
     });
-    await sleep(800);
+    await sleep(700);
+    await setTheme(page, 'dark');
+    await sleep(600);
     const hasChartCanvas = (await page.$('canvas')) !== null;
-    check('02_chart_view_dark: chart canvas rendered', hasChartCanvas);
-    await checkDarkNoWhiteBlocks(page, '02_chart_view_dark', false);
-    await shot(page, '02_chart_view_dark.png');
+    check('03_chart_view_dark: chart canvas rendered', hasChartCanvas);
+    await checkDarkNoWhiteBlocks(page, '03_chart_view_dark', false);
+    await shot(page, '03_chart_view_dark.png');
 
-    console.log('[4/6] Pivot table');
+    await setTheme(page, 'light');
+    await sleep(600);
+    await checkNoNarrowWrap(page, '03_chart_view_light');
+    await shot(page, '03_chart_view_light.png');
+
+    // P0 Scenario 4: ProcessView Pivot Table — Dark & Light
+    console.log('[4/5] ProcessView Pivot Table (dark & light)');
     await page.click('a[href="/process"]');
-    await sleep(800);
+    await sleep(700);
     await clickByText(page, 'button', '透视表');
     await sleep(500);
     await clickByText(page, 'button', '生成并预览透视表');
     await sleep(900);
-    const hasTotalRow = await page.evaluate(() => Boolean(document.querySelector('.ts-total-row')));
-    check('03_pivot_view_dark: pivot total row styled', hasTotalRow);
-    await checkDarkNoWhiteBlocks(page, '03_pivot_view_dark', false);
-    await shot(page, '03_pivot_view_dark.png');
+    await setTheme(page, 'dark');
+    await sleep(500);
+    const hasTotalRow = await page.evaluate(() =>
+      Boolean(document.querySelector('.ts-total-row')),
+    );
+    check('04_pivot_view_dark: pivot total row styled', hasTotalRow);
+    await checkDarkNoWhiteBlocks(page, '04_pivot_view_dark', false);
+    await shot(page, '04_pivot_view_dark.png');
 
-    console.log('[5/6] Report view');
-    await page.click('a[href="/report"]');
-    await sleep(1200);
-    const hasPaper = (await page.$('#report-paper')) !== null;
-    check('04_report_view_dark: A4 report paper rendered', hasPaper);
-    await checkDarkNoWhiteBlocks(page, '04_report_view_dark', true);
-    await shot(page, '04_report_view_dark.png');
-
-    console.log('[6/6] Light mode chart');
     await setTheme(page, 'light');
-    await page.click('a[href="/chart"]');
-    await sleep(1000);
-    await checkNoNarrowWrap(page, '05_chart_view_light');
-    await shot(page, '05_chart_view_light.png');
+    await sleep(500);
+    await checkNoNarrowWrap(page, '04_pivot_view_light');
+    await shot(page, '04_pivot_view_light.png');
+
+    // P0 Scenario 5: ReportView (A4 paper + heading/body font selectors) — Dark & Light
+    console.log('[5/5] ReportView (dark & light)');
+    await page.click('a[href="/report"]');
+    await sleep(1100);
+    await setTheme(page, 'dark');
+    await sleep(500);
+    const hasPaper = (await page.$('#report-paper')) !== null;
+    const hasHeadingFontSelect = (await page.$('select[aria-label="标题字体"]')) !== null;
+    const hasBodyFontSelect = (await page.$('select[aria-label="正文字体"]')) !== null;
+    check('05_report_view_dark: A4 report paper rendered', hasPaper);
+    check(
+      '05_report_view_dark: heading and body font selectors present',
+      hasHeadingFontSelect && hasBodyFontSelect,
+    );
+    await checkDarkNoWhiteBlocks(page, '05_report_view_dark', true);
+    await shot(page, '05_report_view_dark.png');
+
+    await setTheme(page, 'light');
+    await sleep(500);
+    await checkNoNarrowWrap(page, '05_report_view_light');
+    await shot(page, '05_report_view_light.png');
 
     const heapMb = await page.evaluate(() => {
       const mem = performance && performance.memory;

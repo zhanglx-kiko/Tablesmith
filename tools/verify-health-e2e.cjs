@@ -29,9 +29,9 @@ const check = (name, ok, detail = '') => {
     await resetWorkspace(page);
     await setTheme(page, 'light');
     await importPaths(page, [FIXTURE]);
-    await page.waitForFunction(() => document.querySelectorAll('.ag-center-cols-container .ag-row').length > 0, { timeout: 30000 });
+    await page.waitForFunction(() => document.querySelectorAll('.ag-grid-scrolling-container .ag-row').length > 0, { timeout: 30000 });
     await sleep(500);
-    const firstCellsBefore = await page.$$eval('.ag-center-cols-container .ag-row', (rs) => rs.map((r) => ({ i: Number(r.getAttribute('row-index')), t: [...r.querySelectorAll('.ag-cell')].map((c) => c.textContent) })).sort((a, b) => a.i - b.i).slice(0, 10));
+    const firstCellsBefore = await page.$$eval('.ag-grid-scrolling-container .ag-row', (rs) => rs.map((r) => ({ i: Number(r.getAttribute('row-index')), t: [...r.querySelectorAll('.ag-cell[col-id^="c"]')].map((c) => c.textContent) })).sort((a, b) => a.i - b.i).slice(0, 10));
 
     await page.click('[data-testid="health-toggle"]');
     await page.waitForSelector('[data-testid="health-panel"]', { timeout: 5000 });
@@ -54,14 +54,14 @@ const check = (name, ok, detail = '') => {
 
     // Locate: the outlier is at data row 222, far below the first screen.
     const target = PLANTED.outlier[0];
-    const visibleBefore = await page.$$eval('.ag-center-cols-container .ag-row', (rs) => rs.map((r) => Number(r.getAttribute('row-index'))));
+    const visibleBefore = await page.$$eval('.ag-grid-scrolling-container .ag-row', (rs) => rs.map((r) => Number(r.getAttribute('row-index'))));
     await page.evaluate((row) => {
       const item = [...document.querySelectorAll('[data-testid="health-issue"]')].find((li) => li.getAttribute('data-kind') === 'outlier');
       const btn = [...(item?.querySelectorAll('button') ?? [])].find((b) => b.textContent.includes(`第 ${row + 1} 行`));
       btn?.click();
     }, target);
     await sleep(700);
-    const visibleAfter = await page.$$eval('.ag-center-cols-container .ag-row', (rs) => rs.map((r) => Number(r.getAttribute('row-index'))));
+    const visibleAfter = await page.$$eval('.ag-grid-scrolling-container .ag-row', (rs) => rs.map((r) => Number(r.getAttribute('row-index'))));
     check('row link scrolls the grid to that row', !visibleBefore.includes(target) && visibleAfter.includes(target), `before max ${Math.max(...visibleBefore)}, after has ${target}: ${visibleAfter.includes(target)}`);
     // The located cell keeps focus (outlined) after the flash fades.
     await sleep(2500);
@@ -75,9 +75,9 @@ const check = (name, ok, detail = '') => {
     await page.click('[aria-label="关闭数据体检"]');
     await sleep(300);
     check('panel closes', (await page.$('[data-testid="health-panel"]')) === null);
-    await page.evaluate(() => document.querySelector('.ag-body-viewport')?.scrollTo(0, 0));
+    await page.evaluate(() => document.querySelector('.ag-grid-viewport')?.scrollTo(0, 0));
     await sleep(400);
-    const firstCellsAfter = await page.$$eval('.ag-center-cols-container .ag-row', (rs) => rs.map((r) => ({ i: Number(r.getAttribute('row-index')), t: [...r.querySelectorAll('.ag-cell')].map((c) => c.textContent) })).sort((a, b) => a.i - b.i).slice(0, 10));
+    const firstCellsAfter = await page.$$eval('.ag-grid-scrolling-container .ag-row', (rs) => rs.map((r) => ({ i: Number(r.getAttribute('row-index')), t: [...r.querySelectorAll('.ag-cell[col-id^="c"]')].map((c) => c.textContent) })).sort((a, b) => a.i - b.i).slice(0, 10));
     check('health check did not change any shown value', JSON.stringify(firstCellsAfter) === JSON.stringify(firstCellsBefore));
 
     await setTheme(page, 'dark');

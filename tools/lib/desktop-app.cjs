@@ -2,23 +2,36 @@
 // the Chrome DevTools Protocol. UI checks run against the shipped app, not a browser copy.
 //
 // The app is started with WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port,
-// WEBVIEW2_USER_DATA_FOLDER, and TABLESMITH_APP_DATA_DIR pointing at fresh temp directories,
-// so checks never touch the user's own workspace, DuckDB database, history, or theme.
+// WEBVIEW2_USER_DATA_FOLDER, TABLESMITH_APP_DATA_DIR, and TABLESMITH_E2E_GRANT_DIR pointing
+// at fresh temp directories, so checks never touch the user's own workspace, DuckDB database,
+// history, or theme.
 const { spawn, execFileSync } = require('child_process');
 const os = require('os');
 const fs = require('fs');
 const http = require('http');
 const path = require('path');
 
-let puppeteer;
-try {
-  puppeteer = require(path.resolve(process.env.APPDATA || 'C:/Users/16147/AppData/Roaming', 'npm/node_modules/puppeteer'));
-} catch {
-  puppeteer = require(path.resolve(__dirname, '../../tablesmith/node_modules/puppeteer'));
-}
-
 const ROOT = path.resolve(__dirname, '../..');
+const puppeteer = require(path.join(ROOT, 'tablesmith/node_modules/puppeteer'));
 const DEFAULT_EXE = path.join(ROOT, 'tablesmith/src-tauri/target/release/tablesmith.exe');
+const LEDGER_PATH = path.join(ROOT, '.codex/tmp/process-ledger.json');
+
+let grantStageSeq = 0;
+
+function updateProcessLedger(updater) {
+  try {
+    fs.mkdirSync(path.dirname(LEDGER_PATH), { recursive: true });
+    let entries = [];
+    if (fs.existsSync(LEDGER_PATH)) {
+      const parsed = JSON.parse(fs.readFileSync(LEDGER_PATH, 'utf8'));
+      if (Array.isArray(parsed)) entries = parsed;
+    }
+    const next = updater(entries);
+    fs.writeFileSync(LEDGER_PATH, `${JSON.stringify(next, null, 2)}\n`, 'utf8');
+  } catch {
+    // non-fatal ledger write
+  }
+}
 
 function getJson(url) {
   return new Promise((resolve, reject) => {
@@ -54,16 +67,18 @@ async function waitForDevtools(port, timeoutMs) {
 
 /**
  * Start tablesmith.exe in an isolated temp profile + temp AppData workspace and return
- * `{ browser, page, close, appDataDir, exportDir, coldStartMs }`.
+ * `{ browser, page, close, appDataDir, exportDir, grantDir, coldStartMs }`.
  */
 async function launchDesktopApp({ exe = process.env.TABLESMITH_EXE || DEFAULT_EXE, port = 9333 } = {}) {
   if (!fs.existsSync(exe)) {
     throw new Error(`找不到 ${exe}，请先在 tablesmith 目录运行 npx tauri build --no-bundle`);
   }
-  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'tablesmith-qa-'));
+  const profile = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), 'tablesmith-qa-'));
   const appDataDir = path.join(profile, 'appdata');
   const exportDir = path.join(appDataDir, 'exports');
+  const grantDir = path.join(profile, 'e2e-grant');
   fs.mkdirSync(exportDir, { recursive: true });
+  fs.mkdirSync(grantDir, { recursive: true });
 
   const launchT0 = Date.now();
   const child = spawn(exe, [], {
@@ -72,10 +87,24 @@ async function launchDesktopApp({ exe = process.env.TABLESMITH_EXE || DEFAULT_EX
       WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}`,
       WEBVIEW2_USER_DATA_FOLDER: path.join(profile, 'webview2'),
       TABLESMITH_APP_DATA_DIR: appDataDir,
+      TABLESMITH_E2E_GRANT_DIR: grantDir,
     },
     stdio: 'ignore',
   });
   console.log(`[desktop] started ${path.basename(exe)} pid=${child.pid}`);
+
+  updateProcessLedger((entries) => [
+    ...entries,
+    {
+      pid: child.pid,
+      command: exe,
+      cwd: ROOT,
+      startedAt: new Date(launchT0).toISOString(),
+      port,
+      purpose: 'tablesmith-desktop-e2e',
+      status: 'running',
+    },
+  ]);
 
   const close = async (browser) => {
     try {
@@ -102,6 +131,13 @@ async function launchDesktopApp({ exe = process.env.TABLESMITH_EXE || DEFAULT_EX
         }
       }
     }
+    updateProcessLedger((entries) =>
+      entries.map((item) =>
+        item.pid === child.pid && item.status === 'running'
+          ? { ...item, status: 'stopped', stoppedAt: new Date().toISOString() }
+          : item,
+      ),
+    );
     await new Promise((r) => setTimeout(r, 900));
     fs.rmSync(profile, { recursive: true, force: true, maxRetries: 6, retryDelay: 300 });
     console.log(`[desktop] stopped pid=${child.pid}`);
@@ -118,8 +154,17 @@ async function launchDesktopApp({ exe = process.env.TABLESMITH_EXE || DEFAULT_EX
     }
     if (!page) throw new Error('没有找到 Tablesmith 主窗口页面');
     await page.waitForSelector('aside', { timeout: 15000 });
+    page.__tablesmithGrantDir = grantDir;
     const coldStartMs = Date.now() - launchT0;
-    return { browser, page, close: () => close(browser), appDataDir, exportDir, coldStartMs };
+    return {
+      browser,
+      page,
+      close: () => close(browser),
+      appDataDir,
+      exportDir,
+      grantDir,
+      coldStartMs,
+    };
   } catch (err) {
     await close(browser);
     throw err;
@@ -150,10 +195,34 @@ async function emitTauriEvent(page, event, payload) {
   );
 }
 
+function stageIntoGrantDir(grantDir, rawPath) {
+  if (!grantDir) return rawPath;
+  const resolved = path.resolve(rawPath);
+  const resolvedGrant = path.resolve(grantDir);
+  const prefix = resolvedGrant.endsWith(path.sep) ? resolvedGrant : `${resolvedGrant}${path.sep}`;
+  if (
+    process.platform === 'win32'
+      ? resolved.toLowerCase().startsWith(prefix.toLowerCase())
+      : resolved.startsWith(prefix)
+  ) {
+    return resolved;
+  }
+  grantStageSeq += 1;
+  const slotDir = path.join(resolvedGrant, String(grantStageSeq));
+  fs.mkdirSync(slotDir, { recursive: true });
+  const staged = path.join(slotDir, path.basename(resolved));
+  if (fs.existsSync(resolved)) {
+    fs.copyFileSync(resolved, staged);
+  }
+  return staged;
+}
+
 /**
- * Import files through the real Rust + worker pipeline, as a native drop would.
+ * Stage fixture files into TABLESMITH_E2E_GRANT_DIR (preserving basename) and import
+ * through the real Rust + worker pipeline, as a native drop would.
  */
 async function importPaths(page, paths) {
+  const stagedPaths = paths.map((p) => stageIntoGrantDir(page.__tablesmithGrantDir, p));
   for (let i = 0; i < 40; i += 1) {
     await emitTauriEvent(page, 'tauri://drag-over', { position: { x: 400, y: 300 } });
     await new Promise((r) => setTimeout(r, 120));
@@ -162,7 +231,7 @@ async function importPaths(page, paths) {
     if (shown) break;
     await new Promise((r) => setTimeout(r, 200));
   }
-  await emitTauriEvent(page, 'tauri://drag-drop', { paths, position: { x: 400, y: 300 } });
+  await emitTauriEvent(page, 'tauri://drag-drop', { paths: stagedPaths, position: { x: 400, y: 300 } });
 }
 
 /** Close every open data source and dismiss toasts (inside the throwaway QA profile). */
@@ -193,6 +262,7 @@ module.exports = {
   launchDesktopApp,
   emitTauriEvent,
   importPaths,
+  stageIntoGrantDir,
   resetWorkspace,
   setTheme,
   getActiveRoute,
