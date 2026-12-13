@@ -29,7 +29,7 @@ const check = (name, ok, detail = '') => {
   page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
 
   try {
-    check('cold startup completes cleanly', coldStartMs > 0 && coldStartMs < 15000, `${coldStartMs} ms`);
+    check('PERF-01 cold startup <= 1500 ms', coldStartMs > 0 && coldStartMs <= 1500, `${coldStartMs} ms`);
     await resetWorkspace(page);
     await setTheme(page, 'light');
 

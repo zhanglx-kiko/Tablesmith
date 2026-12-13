@@ -99,6 +99,7 @@ async function checkNoNarrowWrap(page, label) {
 
   try {
     console.log(`[desktop] coldStartMs = ${coldStartMs} ms`);
+    check('PERF-01 cold startup <= 1500 ms', coldStartMs > 0 && coldStartMs <= 1500, `${coldStartMs} ms`);
     console.log('[0/5] Importing multi_sheet_demo.xlsx ...');
     await importPaths(page, [SAMPLE]);
     await page.waitForSelector('.ag-row', { timeout: 20000 });
